@@ -1,6 +1,6 @@
 # Arthak roadmap
 
-Status as of 2026-11-28; last verified dev release `dev-1.3.41`. The work below is uncommitted and awaiting static review and approval.
+Status as of 2026-11-28; last verified dev release `dev-1.3.43`. The work below is committed and published as `dev-1.3.43`.
 
 ## Shipped
 
