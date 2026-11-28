@@ -87,7 +87,7 @@ fun SettingsScreen(
             "categories" -> CategoriesPage(vm, onMsg, back)
             "recurring" -> RecurringPage(vm, back)
             "data" -> DataPage(vm, onMsg, onConfirm, back)
-            "recycle" -> RecycleBinPage(vm, onMsg, back)
+            "recycle" -> RecycleBinPage(vm, onMsg, onConfirm, back)
             "history" -> ChangeHistoryPage(vm, back)
             "updates" -> UpdatesPage(vm, onMsg, onConfirm, back)
             "help" -> HelpPage(back)
@@ -134,36 +134,36 @@ private fun SettingsHome(go: (String) -> Unit) {
     val latest by AppPrefs.get(androidx.compose.ui.platform.LocalContext.current).latestTag.collectAsState()
     val hasUpdate = latest.isNotBlank() && Updater.isNewer(latest, BuildConfig.VERSION_NAME)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
-        item { Cap("Make it yours", Modifier.padding(24.dp, 12.dp, 24.dp, 8.dp)) }
+        item { Cap("Look & safety", Modifier.padding(24.dp, 12.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Appearance", "Theme, balances, haptics", Icons.Rounded.Palette, false) { go("appearance") }
-                NavRow("Security & privacy", "App lock, hide in recents", Icons.Rounded.Lock, true) { go("security") }
+                NavRow("Appearance", "Theme, balances & formatting", Icons.Rounded.Palette, false) { go("appearance") }
+                NavRow("Security & privacy", "App lock, screenshots & privacy", Icons.Rounded.Lock, true) { go("security") }
             }
         }
-        item { Cap("Capture", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp)) }
+        item { Cap("Entry & reminders", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Payment reminders", "Which apps, how quietly", Icons.Rounded.Notifications, false) { go("reminders") }
-                NavRow("Daily habits", "Evening check-in", Icons.Rounded.Today, false) { go("habits") }
-                NavRow("Heads & icons", "Your expense and income heads", Icons.Rounded.Label, false) { go("categories") }
-                NavRow("Repeating entries", "Rent, subscriptions, SIPs", Icons.Rounded.Repeat, true) { go("recurring") }
+                NavRow("Payment reminders", "Payment apps, prompts & quiet periods", Icons.Rounded.Notifications, false) { go("reminders") }
+                NavRow("Daily check-in", "Evening nudge", Icons.Rounded.Today, false) { go("habits") }
+                NavRow("Expense & income heads", "Names, icons, order, hidden", Icons.Rounded.Label, false) { go("categories") }
+                NavRow("Repeating transactions", "Rent, subscriptions, SIPs", Icons.Rounded.Repeat, true) { go("recurring") }
             }
         }
-        item { Cap("Your data", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp)) }
+        item { Cap("Your data", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Backup & export", "Daily backup, CSV, restore", Icons.Rounded.Backup, false) { go("data") }
+                NavRow("Backup & restore", "Encrypted backup, passphrase & CSV", Icons.Rounded.Backup, false) { go("data") }
                 NavRow("Recycle bin", "Recover deleted transactions", Icons.Rounded.Delete, false) { go("recycle") }
-                NavRow("Change history", "Local edit and delete log", Icons.Rounded.History, true) { go("history") }
+                NavRow("Change history", "Edits, deletes & restores", Icons.Rounded.History, true) { go("history") }
             }
         }
-        item { Cap("App", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp)) }
+        item { Cap("App & help", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
                 NavRow("App updates", if (hasUpdate) "$latest is available" else "Version ${BuildConfig.VERSION_NAME}", Icons.Rounded.SystemUpdate, false) { go("updates") }
-                NavRow("Install & permission help", "Play Protect, usage access", Icons.Rounded.Help, false) { go("help") }
-                NavRow("About Arthak", "Privacy promise", Icons.Rounded.Info, true) { go("about") }
+                NavRow("Install & permissions", "Play Protect, usage access", Icons.Rounded.Help, false) { go("help") }
+                NavRow("About Arthak", "Version & build info", Icons.Rounded.Info, true) { go("about") }
             }
         }
     }
@@ -259,12 +259,12 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
                 if (live) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120).forEach { (l, s) -> Chip(l, delay == s) { p.setDelay(s) } }
                 }
-                if (usageOk) Cap("Usage access granted", color = L.green)
-                else {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MonoButton("Allow usage access", { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
-                        InfoTip("Greyed out? Android restricts sideloaded apps. Use “Show me how to fix it”.")
-                    }
+                StatusPill(
+                    DetectStatus("Payment prompts", usageOk),
+                    if (!usageOk) { { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } } else null
+                )
+                if (!usageOk) {
+                    InfoTip("Tap the pill to allow usage access. Greyed out? Android restricts sideloaded apps; use the fix guide.")
                     MonoButton("Show me how to fix it", onHelp, filled = false)
                 }
                 CapInfo("Quiet period", "After one prompt, that app stays quiet for this long. Wrong calls make it less eager.", color = L.text)
@@ -273,7 +273,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
                 }
             }
         }
-        item { Cap("Apps I pay with", Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp)) }
+        item { Cap("Apps I pay with", Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp), color = L.text) }
         item {
             if (sel.isEmpty()) Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
             else Panel(Modifier.padding(horizontal = 16.dp)) {
@@ -298,7 +298,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
             }
         }
         if (suggested.isNotEmpty()) {
-            item { Cap("Found on your phone", Modifier.padding(24.dp, 20.dp, 24.dp, 8.dp)) }
+            item { Cap("Found on your phone", Modifier.padding(24.dp, 20.dp, 24.dp, 8.dp), color = L.text) }
             item {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     suggested.forEach { (label, pkg) ->
@@ -310,7 +310,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
                         ) {
                             AppIcon(pkg, 52.dp)
                             Spacer(Modifier.height(6.dp))
-                            Text(label, color = L.text, fontSize = 11.sp, maxLines = 1)
+                            Text(label, color = L.text, fontSize = 12.sp, maxLines = 1)
                             Cap("+ Add", color = L.muted)
                         }
                     }
@@ -347,7 +347,7 @@ private fun HabitsPage(vm: MainViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val p = vm.prefs
     val hour by p.checkinHour.collectAsState()
-    SubPage("Daily habits", onBack) {
+    SubPage("Daily check-in", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CapInfo("Evening check-in", "One nudge if nothing is logged, or a prompt is waiting. Includes one-tap “No spending today”.", color = L.text)
@@ -356,9 +356,6 @@ private fun HabitsPage(vm: MainViewModel, onBack: () -> Unit) {
                         Chip(l, hour == h) { p.setCheckin(h); CheckinScheduler.sync(ctx) }
                     }
                 }
-                Spacer(Modifier.height(8.dp))
-                Spacer(Modifier.height(8.dp))
-                CapInfo("Shortcuts", "Long-press the Arthak icon for Add expense / income. Drag one to your home screen. Nothing sits in the notification shade.", color = L.text)
             }
         }
     }
@@ -385,7 +382,7 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
         vm.reorderHeads(c.kind, moved.map { it.name }) { msg -> onMsg(msg); order = cats }
     }
 
-    SubPage("Heads & icons", onBack) {
+    SubPage("Expense & income heads", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 MonoButton("+ New head", { creating = true })
@@ -527,7 +524,7 @@ private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
                 Row(Modifier.fillMaxWidth().padding(24.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(r.merchant.ifBlank { r.category }, color = L.text, fontSize = 15.sp)
-                        Text("${inr(r.amount)} · ${r.freq.lowercase()} · ${names[r.accountId] ?: "?"} · next ${dayLabel(r.nextDue)}", color = L.muted, fontSize = 12.sp)
+                        Num("${inr(r.amount)} · ${r.freq.lowercase()} · ${names[r.accountId] ?: "?"} · next ${dayLabel(r.nextDue)}", size = 12.sp, color = L.muted)
                     }
                     Cap("Stop", Modifier.clickable { vm.deleteRecurring(r.id) }.padding(8.dp), color = L.red)
                 }
@@ -577,7 +574,7 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
     val lastText = if (last == 0L) "Never" else Instant.ofEpochMilli(last).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH))
 
-    SubPage("Backup, export & import", onBack) {
+    SubPage("Backup & restore", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 CapInfo("Encrypted backup", "AES-256-GCM with your passphrase before writing to your folder, so synced copies stay private.", color = L.text)
@@ -606,7 +603,11 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                 CapInfo("Spreadsheet (CSV)", "Files go through Android’s picker. No storage permission, no network.", color = L.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonoButton("Export CSV", { onConfirm("Export transactions to CSV") { export.launch("arthak-${LocalDate.now()}.csv") } })
-                    MonoButton("Import CSV", { importer.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/octet-stream")) }, filled = false)
+                    MonoButton("Import CSV", {
+                        onConfirm("Import transactions from CSV") {
+                            importer.launch(arrayOf("text/*", "application/vnd.ms-excel", "application/octet-stream"))
+                        }
+                    }, filled = false)
                 }
             }
         }
@@ -655,7 +656,7 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                 Instant.ofEpochMilli(b.exportedAt).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d MMM yyyy, h:mm a", Locale.ENGLISH))
             "Exported $whenText · ${b.accounts} accounts · ${b.transactions} transactions · ${b.persons} people\n" +
                 "${b.heads} heads · ${b.budgets} budgets · ${b.recurring} repeats · ${b.pending} prompts · ${b.dayMarks} day marks\n" +
-                "${b.deleted} in recycle bin · ${b.history} history entries · ${b.groups} occasions · ${b.trips} trips"
+                "${b.deleted} in recycle bin · ${b.history} history entries · ${b.groups} occasions · ${b.trips} events"
         } ?: if (previewError.isNotBlank()) "Backup check failed: $previewError" else "Checking backup…"
         AlertDialog(
             onDismissRequest = { restoreUri = null }, containerColor = L.surface,
@@ -668,6 +669,9 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(previewText, color = if (preview != null) L.text else L.red, fontSize = 12.sp)
+                    if (preview != null && !restoreEncrypted) {
+                        Text("This file is not encrypted. Only restore a backup you trust.", color = L.red, fontSize = 12.sp)
+                    }
                     if (restoreEncrypted) Field("Backup passphrase", restorePass, { restorePass = it }, secret = true)
                     Field("Type RESTORE to confirm", confirmText, { confirmText = it })
                 }
@@ -684,7 +688,10 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
 }
 
 @Composable
-private fun RecycleBinPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: () -> Unit) {
+private fun RecycleBinPage(
+    vm: MainViewModel, onMsg: (String) -> Unit,
+    onConfirm: (String, () -> Unit) -> Unit, onBack: () -> Unit
+) {
     val deleted by vm.deletedTxns.collectAsState()
     SubPage("Recycle bin", onBack) {
         item {
@@ -697,14 +704,28 @@ private fun RecycleBinPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
             Text("Nothing in the bin.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
         }
         items(deleted, key = { "d${it.id}" }) { d ->
+            val isSplit = splitGroupId(d.items) != 0L
             Column {
                 Row(Modifier.fillMaxWidth().padding(24.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(d.merchant.ifBlank { d.note }.ifBlank { d.category }, color = L.text, fontSize = 15.sp, maxLines = 1)
-                        Text("${dayLabel(d.date)} · ${inrS(d.amount)} · ${d.type}", color = L.muted, fontSize = 12.sp)
+                        Num("${dayLabel(d.date)} · ${inrS(d.amount)} · ${d.type}${if (isSplit) " · split" else ""}",
+                            size = 12.sp, color = L.muted)
                     }
-                    Cap("Restore", Modifier.clickable { vm.restoreDeleted(d); onMsg("Transaction restored") }.padding(8.dp), color = L.green)
-                    Cap("Delete", Modifier.clickable { vm.deleteDeletedForever(d.id); onMsg("Deleted forever") }.padding(8.dp), color = L.red)
+                    Cap(if (isSplit) "Restore split" else "Restore",
+                        Modifier.clickable {
+                            onConfirm(if (isSplit) "Restore split" else "Restore transaction") {
+                                vm.restoreDeleted(d)
+                                onMsg(if (isSplit) "Split restored" else "Transaction restored")
+                            }
+                        }.padding(8.dp), color = L.green)
+                    Cap(if (isSplit) "Delete split" else "Delete",
+                        Modifier.clickable {
+                            onConfirm(if (isSplit) "Delete split forever" else "Delete forever") {
+                                vm.deleteDeletedForever(d.id)
+                                onMsg(if (isSplit) "Split deleted forever" else "Deleted forever")
+                            }
+                        }.padding(8.dp), color = L.red)
                 }
                 Hairline(Modifier.padding(start = 24.dp))
             }
@@ -731,12 +752,12 @@ private fun ChangeHistoryPage(vm: MainViewModel, onBack: () -> Unit) {
             Column {
                 Row(Modifier.fillMaxWidth().padding(24.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(h.action.replace("_", " "), color = L.text, fontSize = 14.sp)
+                        Text(h.action.replace("_", " "), color = L.text, fontSize = 15.sp)
                         Text("${h.entity} ${h.entityId} · $whenText", color = L.muted, fontSize = 12.sp)
                     }
                 }
                 if (h.payload.isNotBlank()) {
-                    Text(h.payload.take(140), color = L.muted, fontSize = 11.sp, maxLines = 2, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp))
+                    Text(h.payload.take(140), color = L.muted, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp))
                 }
                 Hairline(Modifier.padding(start = 24.dp))
             }
@@ -755,7 +776,7 @@ private fun Step(n: Int, text: String) {
 @Composable
 private fun HelpPage(onBack: () -> Unit) {
     val ctx = LocalContext.current
-    SubPage("Install & permission help", onBack) {
+    SubPage("Install & permissions", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CapInfo("Restricted usage access", "Android blocks sensitive permissions for sideloaded apps. Unlock once, then allow access.", color = L.text)
@@ -766,7 +787,7 @@ private fun HelpPage(onBack: () -> Unit) {
                 InfoTip("If ⋮ has no option, tap the usage-access toggle once to reveal the block message, then revisit App info.")
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MonoButton("Open App info", { openAppInfo(ctx) })
-                    MonoButton("Open usage access", { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, filled = false)
+                    MonoButton("Open usage access", { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }, filled = false)
                 }
                 Spacer(Modifier.height(16.dp))
                 CapInfo("Play Protect", "This build has no notification-reading code. Its only internet use is signed updates from your GitHub repo, which you can switch off.", color = L.text)
@@ -774,6 +795,12 @@ private fun HelpPage(onBack: () -> Unit) {
                 Step(2, "If asked, tap “Scan app” / “Send for security check”. Once Google has seen the app, the prompt stops.")
                 Step(3, "Keep installing updates signed with the same key, so the app stays recognised.")
                 InfoTip("Don’t turn Play Protect off permanently. Review each prompt and only proceed for an app you built yourself.")
+                Spacer(Modifier.height(16.dp))
+                CapInfo(
+                    "Home-screen shortcuts",
+                    "Long-press the Arthak icon for Add expense / income, then drag one to your home screen. Nothing sits in the notification shade.",
+                    color = L.text
+                )
             }
         }
     }
@@ -796,20 +823,21 @@ private fun AboutPage(onBack: () -> Unit) {
 }
 
 @Composable
-private fun UpdatesPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (String, () -> Unit) -> Unit, onBack: () -> Unit) {
+private fun UpdatesPage(
+    vm: MainViewModel, onMsg: (String) -> Unit,
+    onConfirm: (String, () -> Unit) -> Unit, onBack: () -> Unit
+) {
     val ctx = LocalContext.current
     val p = vm.prefs
     val st by Updater.state.collectAsState()
     val auto by p.updateCheck.collectAsState()
-    val repoSaved by p.updateRepo.collectAsState()
-    var repo by remember(repoSaved) { mutableStateOf(repoSaved.ifBlank { BuildConfig.GITHUB_REPO }) }
     LaunchedEffect(Unit) { Updater.check(ctx, manual = true) }
     SubPage("App updates", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Panel {
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Cap("Installed")
+                        Cap("Installed", color = L.text)
                         Num("Version ${BuildConfig.VERSION_NAME}", size = 22.sp, weight = FontWeight.Light)
                         when (val s = st) {
                             is UpdState.Checking -> Text("Checking…", color = L.muted, fontSize = 13.sp)
@@ -833,21 +861,11 @@ private fun UpdatesPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (
                 MonoButton("Check now", { Updater.check(ctx, manual = true) }, filled = false)
                 SwitchRow("Check for updates daily and tell me", auto) { p.setUpdateCheck(it); UpdateScheduler.sync(ctx) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Field("GitHub repository (owner/name)", repo, { repo = it }, Modifier.weight(1f))
-                    InfoTip("Updates come from this repo’s Releases and must match Arthak’s package name and signing key. Android confirms each install.")
-                }
-                if (repo.trim() != repoSaved.ifBlank { BuildConfig.GITHUB_REPO }.trim()) {
-                    MonoButton("Save repository", {
-                        val candidate = repo.trim()
-                        if (!Updater.isValidRepo(candidate)) {
-                            onMsg("Enter a valid GitHub repository as owner/name")
-                        } else {
-                            onConfirm("Change update repository") {
-                                p.setUpdateRepo(candidate)
-                                onMsg("Update repository saved")
-                            }
-                        }
-                    }, filled = false)
+                    Column(Modifier.weight(1f)) {
+                        Cap("Update source", color = L.text)
+                        Num(Updater.repo().ifBlank { "Not configured" }, size = 14.sp, color = L.text)
+                    }
+                    InfoTip("Updates are pinned to this build’s GitHub repository. Every APK must match the package name and signing key, have a higher version code, and be confirmed by Android before installing.")
                 }
             }
         }

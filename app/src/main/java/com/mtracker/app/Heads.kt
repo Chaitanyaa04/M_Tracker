@@ -100,6 +100,20 @@ val HEAD_ICON_KEYS: List<Pair<String, ImageVector>> = listOf(
 )
 val HEAD_ICON_MAP: Map<String, ImageVector> = HEAD_ICON_KEYS.toMap()
 
+/** Broad buckets for the full head tray. Icons make each block recognisable at a glance. */
+private data class HeadGroup(val title: String, val icon: ImageVector, val keys: Set<String>)
+private val HEAD_GROUPS = listOf(
+    HeadGroup("Daily needs", Icons.Rounded.Restaurant,
+        setOf("food", "cafe", "fastfood", "grocery", "shop", "cloth", "water", "gas", "laundry")),
+    HeadGroup("Getting around", Icons.Rounded.DirectionsCar, setOf("car", "bus", "fuel", "flight")),
+    HeadGroup("Home & bills", Icons.Rounded.Home, setOf("home", "bolt", "bill", "phone", "wifi", "tools")),
+    HeadGroup("Fun & leisure", Icons.Rounded.Movie, setOf("movie", "tv", "music", "games", "party", "subs", "spa")),
+    HeadGroup("Health & care", Icons.Rounded.HealthAndSafety, setOf("health", "meds", "fitness", "pets", "kids")),
+    HeadGroup("Learning & work", Icons.Rounded.Work,
+        setOf("school", "book", "pencil", "work", "income", "invest", "bank", "card", "savings", "refund", "reward")),
+    HeadGroup("Other", Icons.Rounded.MoreHoriz, setOf("gift", "donate", "person", "other", "tag", "swap"))
+)
+
 /** Picks a sensible icon from a head's name, so new heads look right without any setup. */
 fun guessIconKey(name: String): String {
     val n = name.lowercase()
@@ -174,7 +188,7 @@ fun HeadTile(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, stor
     val key = (stored ?: LocalHeadIcons.current[name])?.takeIf { it in HEAD_ICON_MAP } ?: guessIconKey(name)
     val col = headColor(name, L.dark)
     Box(
-        modifier.size(size).clip(RoundedCornerShape(size * 0.32f)).background(col.copy(alpha = 0.16f)),
+        modifier.size(size).clip(RoundedCornerShape(size * 0.32f)).background(col.copy(alpha = 0.24f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(HEAD_ICON_MAP.getValue(key), contentDescription = null, tint = col, modifier = Modifier.size(size * 0.55f))
@@ -189,39 +203,37 @@ fun HeadChoice(name: String, selected: Boolean, modifier: Modifier = Modifier, o
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            Modifier.then(if (selected) Modifier.border(2.dp, L.text, RoundedCornerShape(18.dp)) else Modifier).padding(3.dp)
+            Modifier.then(if (selected) Modifier.border(2.dp, headColor(name, L.dark), RoundedCornerShape(18.dp)) else Modifier).padding(3.dp)
         ) { HeadTile(name, 52.dp) }
         Spacer(Modifier.height(4.dp))
         Text(
-            name, color = if (selected) L.text else L.muted, fontSize = 11.sp, maxLines = 2, lineHeight = 13.sp,
+            name, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)
         )
     }
 }
 
-/** A small pinned control that never scrolls away: top half = add new, bottom half = see more (opens the tray). */
+/** A pinned "..." that never scrolls away. It opens the full tray, whose last tile is "+ New". */
 @Composable
-fun PinnedPair(onNew: () -> Unit, onMore: () -> Unit, height: Dp = 48.dp) {
+fun PinnedMore(onMore: () -> Unit, height: Dp = 48.dp) {
     val shape = RoundedCornerShape(14.dp)
-    Column(Modifier.padding(start = 8.dp).width(46.dp).height(height).clip(shape).border(1.dp, L.border, shape)) {
-        Box(Modifier.weight(1f).fillMaxWidth().clickable(onClick = onNew), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.Add, "New", tint = L.text, modifier = Modifier.size(18.dp))
-        }
-        Hairline()
-        Box(Modifier.weight(1f).fillMaxWidth().clickable(onClick = onMore), contentAlignment = Alignment.Center) {
-            Icon(Icons.Rounded.MoreHoriz, "More", tint = L.text, modifier = Modifier.size(18.dp))
-        }
+    Box(
+        Modifier.padding(start = 8.dp).width(46.dp).height(height).clip(shape)
+            .border(1.dp, L.border, shape).background(L.bg).clickable(onClick = onMore),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(Icons.Rounded.MoreHoriz, "All heads", tint = L.text, modifier = Modifier.size(20.dp))
     }
 }
 
-/** Your four regular heads, then the pinned New / More control. Nothing is preselected. */
+/** Your four regular heads, then the pinned "..." control. Nothing is preselected. */
 @Composable
-fun HeadStrip(names: List<String>, selected: String, onPick: (String) -> Unit, onNew: () -> Unit, onMore: () -> Unit) {
+fun HeadStrip(names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit) {
     Row(verticalAlignment = Alignment.Top) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             names.take(4).forEach { n -> HeadChoice(n, n == selected, Modifier.width(66.dp)) { onPick(n) } }
         }
-        Box(Modifier.padding(top = 12.dp)) { PinnedPair(onNew, onMore, 52.dp) }
+        Box(Modifier.padding(top = 12.dp)) { PinnedMore(onMore, 52.dp) }
     }
 }
 
@@ -230,28 +242,83 @@ fun HeadStrip(names: List<String>, selected: String, onPick: (String) -> Unit, o
 @Composable
 fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var q by remember { mutableStateOf("") }
-    val shown = names.filter { q.isBlank() || it.contains(q.trim(), ignoreCase = true) }
+    val typed = q.trim()
+    val canAdd = typed.isNotBlank() && names.none { it.equals(typed, true) }
+    val shown = names.filter { typed.isBlank() || it.contains(typed, ignoreCase = true) }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0)
     ) {
-        Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Cap("Merchants", color = L.text)
-            Field("Search or add new", q, { q = it })
-        }
-        LazyColumn(Modifier.heightIn(max = 480.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (q.isNotBlank() && names.none { it.equals(q.trim(), true) }) item(key = "__new") {
-                Text("+ Add “${q.trim()}”", color = L.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium,
-                    modifier = Modifier.fillMaxWidth().clickable { onPick(q.trim()) }.padding(24.dp, 14.dp))
+        Column(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Cap("Merchants", color = L.text)
+                Field("Search past merchants", q, { q = it })
             }
-            listItems(shown, key = { it }) { n ->
-                Column(Modifier.clickable { onPick(n) }) {
-                    Row(Modifier.fillMaxWidth().padding(24.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(n, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                        if (n.equals(selected, true)) Text("✓", color = L.text, fontSize = 16.sp)
+            LazyColumn(Modifier.heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
+                listItems(shown, key = { it }) { n ->
+                    Column(Modifier.clickable { onPick(n) }) {
+                        Row(Modifier.fillMaxWidth().padding(24.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(n, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            if (n.equals(selected, true)) Text("✓", color = L.text, fontSize = 16.sp)
+                        }
+                        Hairline(Modifier.padding(start = 24.dp))
                     }
-                    Hairline(Modifier.padding(start = 24.dp))
                 }
+                if (shown.isEmpty() && typed.isNotBlank() && !canAdd) item(key = "__none") {
+                    Text("Already in your list.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 14.dp))
+                }
+            }
+            // Pinned action: always visible at the bottom of the sheet, never mixed into the list.
+            Column(Modifier.fillMaxWidth().background(L.surface).padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Hairline()
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .background(if (canAdd) L.accent else L.bg)
+                        .clickable(enabled = canAdd) { onPick(typed) }
+                        .padding(horizontal = 14.dp, vertical = 13.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = if (canAdd) L.onAccent else L.muted, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (canAdd) "Add “$typed”" else "Type a new merchant above",
+                        color = if (canAdd) L.onAccent else L.muted,
+                        fontSize = 14.sp, fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** Small icon + label switch used before heads and inside the entry sheet. */
+@Composable
+fun EntryTypeSwitch(
+    selected: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    showTransfer: Boolean = true
+) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(modifier.clip(shape).background(L.bg).border(1.dp, L.border, shape).padding(3.dp)) {
+        listOf(
+            Triple("EXPENSE", "Expense", Icons.Rounded.Receipt),
+            Triple("INCOME", "Income", Icons.Rounded.Payments),
+            Triple("TRANSFER", "Transfer", Icons.Rounded.SwapHoriz)
+        ).filter { showTransfer || it.first != "TRANSFER" }.forEach { (key, label, icon) ->
+            val on = selected == key
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
+                    .background(if (on) L.accent else Color.Transparent)
+                    .clickable { onSelect(key) }
+                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icon, contentDescription = null, tint = if (on) L.onAccent else L.text, modifier = Modifier.size(14.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(label, color = if (on) L.onAccent else L.text, fontSize = 13.sp, maxLines = 1)
             }
         }
     }
@@ -263,30 +330,45 @@ fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Un
 fun HeadsSheet(
     heads: List<Category>, initialKind: String, selected: String?, usage: Map<String, Int>,
     showKindSwitch: Boolean, label: String = "Choose a head", hint: String? = null,
-    onPick: (String, String) -> Unit, onCreate: ((String, String, String) -> Unit)? = null, onDismiss: () -> Unit
+    onPick: (String, String) -> Unit, onCreate: ((String, String, String) -> Unit)? = null,
+    onTransfer: (() -> Unit)? = null, onDismiss: () -> Unit
 ) {
     var kind by remember { mutableStateOf(initialKind) }
-    LaunchedEffect(initialKind) { kind = initialKind }   // a new intent can replace the pending draft
     var q by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
+    LaunchedEffect(initialKind) { kind = initialKind; q = "" }   // a new intent can replace the pending draft
     val list = heads.filter { it.kind == kind }
     val names = list.map { it.name }
     val shown = list.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }.map { it.name }
     // "Other" stays last, so the + tile is always the final choice.
-    val ordered = shown.sortedWith(compareBy<String> { it.equals("Other", ignoreCase = true) }.thenBy { shown.indexOf(it) })
+    val order = shown.withIndex().associate { it.value to it.index }
+    val ordered = shown.sortedWith(compareBy<String> { it.equals("Other", ignoreCase = true) }
+        .thenBy { order[it] ?: Int.MAX_VALUE })
     val popular = names.filter { !it.equals("Other", true) && (usage["$kind|$it"] ?: 0) > 0 }
         .sortedByDescending { usage["$kind|$it"] ?: 0 }.take(4)
+    val icons = remember(heads, kind) {
+        heads.filter { it.kind == kind }.associate { c ->
+            c.name to (c.icon.takeIf { it in HEAD_ICON_MAP } ?: guessIconKey(c.name))
+        }
+    }
+    val iconKeyOf = { name: String -> icons[name] ?: guessIconKey(name) }
+    val groupOf = { name: String ->
+        if (name.equals("Other", true)) HEAD_GROUPS.lastIndex
+        else HEAD_GROUPS.indexOfFirst { iconKeyOf(name) in it.keys }.let { if (it < 0) HEAD_GROUPS.lastIndex else it }
+    }
+    val grouped = ordered.groupBy(groupOf)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),   // switching type must not resize the tray
         dragHandle = {
             Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border))
         }
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (hint != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -294,24 +376,42 @@ fun HeadsSheet(
                         InfoTip(hint)
                     }
                 } else Cap(label, color = L.text)
-                if (showKindSwitch) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Expense", kind == "EXPENSE") { kind = "EXPENSE" }
-                    Chip("Income", kind == "INCOME") { kind = "INCOME" }
-                }
             }
+            if (showKindSwitch) EntryTypeSwitch(
+                selected = kind,
+                onSelect = { k ->
+                    if (k == "TRANSFER" && onTransfer != null) onTransfer()
+                    else { kind = k; q = "" }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                showTransfer = onTransfer != null
+            )
             Field("Search heads", q, { q = it })
         }
         LazyVerticalGrid(
-            GridCells.Fixed(4), Modifier.fillMaxWidth().heightIn(min = 320.dp, max = 560.dp),
+            GridCells.Fixed(4), Modifier.fillMaxWidth().height(420.dp),   // fixed so type switches never resize the tray
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             if (q.isBlank() && popular.isNotEmpty()) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "hp") { Cap("Most used", Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp)) }
+                item(span = { GridItemSpan(maxLineSpan) }, key = "hp") { Cap("Most used", Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp), color = L.text) }
                 items(popular, key = { "p$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
             }
-            item(span = { GridItemSpan(maxLineSpan) }, key = "ha") { Cap("All heads", Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp)) }
-            items(ordered, key = { "a$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
+            HEAD_GROUPS.forEachIndexed { index, group ->
+                val inGroup = grouped[index].orEmpty()
+                if (inGroup.isNotEmpty()) {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "g$index") {
+                        Row(Modifier.padding(8.dp, 12.dp, 8.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(group.icon, contentDescription = null, tint = L.muted, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Cap(group.title, color = L.text)
+                            Spacer(Modifier.weight(1f))
+                            Num(inGroup.size.toString(), size = 12.sp, color = L.muted)
+                        }
+                    }
+                    items(inGroup, key = { "a${index}_$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
+                }
+            }
             if (onCreate != null) item(key = "new") {
                 Column(
                     Modifier.clip(RoundedCornerShape(14.dp)).clickable { creating = true }.padding(vertical = 6.dp),
@@ -322,7 +422,7 @@ fun HeadsSheet(
                         contentAlignment = Alignment.Center
                     ) { Text("+", color = L.text, fontSize = 26.sp) }
                     Spacer(Modifier.height(4.dp))
-                    Text("New", color = L.muted, fontSize = 11.sp)
+                    Text("New", color = L.muted, fontSize = 12.sp)
                 }
             }
         }
@@ -354,7 +454,7 @@ fun NewHeadDialog(defaultKind: String, onCreate: (String, String, String) -> Uni
                     Chip("Expense", kind == "EXPENSE") { kind = "EXPENSE" }
                     Chip("Income", kind == "INCOME") { kind = "INCOME" }
                 }
-                Cap("Icon")
+                Cap("Icon", color = L.text)
                 Column(Modifier.horizontalScroll(rememberScrollState())) {
                     HEAD_ICON_KEYS.chunked(6).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

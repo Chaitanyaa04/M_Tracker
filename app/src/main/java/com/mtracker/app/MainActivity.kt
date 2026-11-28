@@ -96,9 +96,7 @@ class MainActivity : FragmentActivity() {
             BiometricManager.BIOMETRIC_SUCCESS -> Unit
             BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> {
                 vm.locked.value = true
-                startActivity(
-                    Intent(Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
+                openSafely(Intent(Settings.ACTION_SECURITY_SETTINGS))
                 Toast.makeText(this, "Set a screen lock (or biometrics) to unlock Arthak.", Toast.LENGTH_LONG).show()
                 return
             }
@@ -176,7 +174,7 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-private val TABS = listOf("Ledger", "Accounts", "Plan", "Insights")
+private val TABS = listOf("Ledger", "Accounts", "Budgets", "Insights")
 private val TAB_ICONS = listOf(Icons.Rounded.ReceiptLong, Icons.Rounded.AccountBalanceWallet, Icons.Rounded.Flag, Icons.Rounded.Insights)
 
 @Composable
@@ -243,7 +241,6 @@ private fun FloatingNav(tab: Int, showSettings: Boolean, onTab: (Int) -> Unit, o
 private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val ctx = LocalContext.current
     val apps by vm.prefs.apps.collectAsState()
-    var tick by remember { mutableIntStateOf(0) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var settingsStart by remember { mutableStateOf("home") }
@@ -251,6 +248,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val scope = rememberCoroutineScope()
     val draft by vm.draft.collectAsState()
     val headFirst by vm.headFirst.collectAsState()
+    val entryGeneration by vm.entryGeneration.collectAsState()
     val accs by vm.accounts.collectAsState()
     val heads by vm.visibleCategories.collectAsState()
     val usage by vm.usage.collectAsState()
@@ -266,16 +264,21 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     LaunchedEffect(target) { target?.let { settingsStart = it; showSettings = true; vm.settingsTarget.value = null } }
 
     fun deleteTxn(tx: Txn) {
-        vm.delete(tx)
-        scope.launch {
-            snackbar.currentSnackbarData?.dismiss()
-            val r = snackbar.showSnackbar("Transaction deleted", "Undo", duration = SnackbarDuration.Short)
-            if (r == SnackbarResult.ActionPerformed) vm.restore(tx)
-        }
+        vm.delete(
+            tx,
+            onDeleted = { rows ->
+                scope.launch {
+                    snackbar.currentSnackbarData?.dismiss()
+                    val label = if (rows.size > 1) "Split deleted (${rows.size} entries)" else "Transaction deleted"
+                    val r = snackbar.showSnackbar(label, "Undo", duration = SnackbarDuration.Short)
+                    if (r == SnackbarResult.ActionPerformed) vm.restoreRows(rows)
+                }
+            },
+            onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
+        )
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        tick++
         MonitorController.sync(ctx); CheckinScheduler.sync(ctx); BackupScheduler.sync(ctx); UpdateScheduler.sync(ctx)
         vm.materialize()
         NotificationManagerCompat.from(ctx).cancel(2)   // remove the old always-on quick-add notification if it's still there
@@ -291,8 +294,6 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
         ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
     BackHandler(showSettings) { showSettings = false }
-
-    val status = remember(tick) { DetectStatus("Payment prompts", Perms.usage(ctx)) }
 
     CompositionLocalProvider(LocalHeadIcons provides iconMap) {
         Scaffold(
@@ -328,7 +329,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text("Update available", color = L.onAccent, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        Text("Update available", color = L.onAccent, fontSize = 15.sp)
                         Text("$latest is ready to install", color = L.onAccent.copy(alpha = 0.7f), fontSize = 12.sp)
                     }
                     Cap("Update", color = L.onAccent)
@@ -339,11 +340,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                     when (t) {
                         99 -> SettingsScreen(vm, { m -> scope.launch { snackbar.showSnackbar(m) } }, startPage = settingsStart, onConfirm = onConfirm)
                         0 -> LedgerScreen(
-                            vm, status,
-                            onStatus = {
-                                if (!status.ok) ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                                else showSettings = true
-                            },
+                            vm,
                             onDelete = { tx -> deleteTxn(tx) },
                             onPending = { p, a -> if (a == "DISMISS") vm.dismissPending(p) else vm.fromPending(p, a) }
                         )
@@ -356,28 +353,37 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
             }
         }
 
-        headFirst?.let { first ->
-            val kind = if (first.type == "INCOME") "INCOME" else "EXPENSE"
-            HeadsSheet(
-                heads = heads, initialKind = kind, selected = null, usage = usage,
-                showKindSwitch = false,
-                label = "New entry", hint = "Pick a head, then type the details yourself.",
-                onPick = { name, k -> vm.pickHead(name, k) },
-                onCreate = { n, k, ic -> vm.addHead(n, k, ic, done = { vm.pickHead(n, k) }) },
-                onDismiss = { vm.cancelHeadFirst() }
-            )
-        } ?: draft?.let { d ->
-            AddEditTransactionSheet(
-                d, accs, heads, usage, recents = recents, merchantNames = merchants,
-                lookup = { vm.lookup(it) },
-                people = people, groups = groups, groupMembers = groupMembers, trips = trips,
-                lastTrip = { vm.lastTrip() }, places = { vm.places() }, routes = { vm.usualRoutes() },
-                onAddPerson = { n, cb -> vm.addPerson(n, cb) },
-                onAddHead = { n, k, ic -> vm.addHead(n, k, ic) },
-                onDelete = { tx -> deleteTxn(tx) },
-                onDismiss = { vm.draft.value = null },
-                onSave = { t, r -> vm.save(t, r, d.pendingId) }
-            )
+        // A prompt can replace an open draft. Key the sheet so remembered fields reset with it.
+        key(entryGeneration) {
+            headFirst?.let { first ->
+                val kind = if (first.type == "INCOME") "INCOME" else "EXPENSE"
+                HeadsSheet(
+                    heads = heads, initialKind = kind, selected = null, usage = usage,
+                    showKindSwitch = true,
+                    label = "New entry", hint = "Choose a type. Heads follow it; transfer skips heads.",
+                    onPick = { name, k -> vm.pickHead(name, k) },
+                    onCreate = { n, k, ic -> vm.addHead(n, k, ic, done = { vm.pickHead(n, k) }) },
+                    onTransfer = { vm.newDraft("TRANSFER") },
+                    onDismiss = { vm.cancelHeadFirst() }
+                )
+            } ?: draft?.let { d ->
+                AddEditTransactionSheet(
+                    d, accs, heads, usage, recents = recents, merchantNames = merchants,
+                    lookup = { vm.lookup(it) },
+                    people = people, groups = groups, groupMembers = groupMembers, trips = trips,
+                    lastTrip = { vm.lastTrip() }, places = { vm.places() }, routes = { vm.usualRoutes() },
+                    onAddPerson = { n, cb -> vm.addPerson(n, cb) },
+                    onAddHead = { n, k, ic -> vm.addHead(n, k, ic) },
+                    onDelete = { tx -> deleteTxn(tx) },
+                    onDismiss = { vm.draft.value = null },
+                    onSave = { rows, r ->
+                        // A normal edit can also stop reusing its original row (person changed / Just me),
+                        // so every original id must be eligible for recycling, not only split rows.
+                        val remove = (d.splitRows.map { it.id } + d.id).filter { it != 0L }.distinct()
+                        vm.saveRows(rows, remove, r, d.pendingId)
+                    }
+                )
+            }
         }
     }
 }

@@ -93,36 +93,72 @@ class Repository(private val db: AppDatabase) {
         }
     }
 
-    /** Undo after a swipe-delete: put the row back and clear its Recycle Bin entry. */
-    suspend fun restore(t: Txn) = db.withTransaction {
+    /** Restores one row idempotently; returns false if it was already restored from another path. */
+    private suspend fun insertRestored(t: Txn, recycledId: Long): Boolean {
         val row = t.withoutMissingPerson()
         ensureAccount(row.accountId)
         row.toAccountId?.let { ensureAccount(it) }
-        d.deleteDeletedTxn(t.id)
+        // Undo and Recycle Bin can both be actionable for the same row. Never insert twice.
+        if (d.txnById(row.id) != null) {
+            d.deleteDeletedTxn(recycledId)
+            return false
+        }
         d.insert(row)
+        d.deleteDeletedTxn(recycledId)
         adjustTripSpent(row, row.amount)
+        return true
     }
 
-    suspend fun delete(t: Txn) = db.withTransaction {
+    /** Undo after a swipe-delete: put the row back and clear its Recycle Bin entry. */
+    suspend fun restore(t: Txn) = db.withTransaction { insertRestored(t, t.id) }
+
+    private suspend fun deleteOne(t: Txn) {
+        // Settlement rows are the money trail behind settled debts; never recycle them.
+        if (PeopleMath.isSettlement(t) || d.txnById(t.id) == null) return
+        d.deleteDeletedTxn(t.id)
         d.insertDeletedTxn(t.asDeleted())
         record("TXN", t.id, "DELETE", t.asJson().toString())
         d.delete(t)
         adjustTripSpent(t, -t.amount)
     }
 
-    suspend fun restoreDeleted(item: DeletedTxn) = db.withTransaction {
-        val t = item.asTxn().withoutMissingPerson()
-        ensureAccount(t.accountId)
-        t.toAccountId?.let { ensureAccount(it) }
-        d.insert(t)
-        d.deleteDeletedTxn(item.id)
-        record("TXN", item.id, "RESTORE", t.asJson().toString())
-        adjustTripSpent(t, t.amount)
+    suspend fun delete(t: Txn) = db.withTransaction { deleteOne(t) }
+
+    /** A split is one logical entry: deleting or undoing it must move every row together. */
+    suspend fun groupRows(t: Txn): List<Txn> {
+        val gid = splitGroupId(t.items)
+        return if (gid == 0L) listOf(t) else d.allTxns().filter { splitGroupId(it.items) == gid }
     }
 
-    suspend fun deleteDeletedForever(id: Long) {
-        d.deleteDeletedTxn(id)
-        record("TXN", id, "DELETE_FOREVER", "")
+    suspend fun deleteGroup(t: Txn): List<Txn> = db.withTransaction {
+        val rows = groupRows(t)
+        rows.forEach { deleteOne(it) }
+        rows
+    }
+
+    suspend fun restoreRows(rows: List<Txn>) = db.withTransaction {
+        rows.forEach { insertRestored(it, it.id) }
+    }
+
+    private suspend fun restoreDeletedOne(item: DeletedTxn) {
+        val t = item.asTxn().withoutMissingPerson()
+        if (insertRestored(t, item.id)) record("TXN", item.id, "RESTORE", t.asJson().toString())
+    }
+
+    suspend fun restoreDeleted(item: DeletedTxn) = db.withTransaction {
+        val gid = splitGroupId(item.items)
+        if (gid == 0L) restoreDeletedOne(item)
+        else d.allDeletedTxns().filter { splitGroupId(it.items) == gid }.forEach { restoreDeletedOne(it) }
+    }
+
+    suspend fun deleteDeletedForever(id: Long) = db.withTransaction {
+        val recycled = d.allDeletedTxns()
+        val gid = recycled.firstOrNull { it.id == id }?.let { splitGroupId(it.items) } ?: 0L
+        val ids = if (gid == 0L) listOf(id) else recycled.filter { splitGroupId(it.items) == gid }.map { it.id }
+        ids.forEach { rid ->
+            d.deleteDeletedTxn(rid)
+            record("TXN", rid, "DELETE_FOREVER", "")
+        }
     }
 
     suspend fun seedDefaultHeads() {
@@ -164,6 +200,29 @@ class Repository(private val db: AppDatabase) {
                 type = t.type, amount = t.amount, merchant = t.merchant, note = t.note, category = t.category,
                 accountId = t.accountId, toAccountId = t.toAccountId, tag = t.tag,
                 excludeFromBudget = t.excludeFromBudget, freq = repeat, nextDue = nextDate(t.date, repeat)
+            )
+        )
+        if (pendingId != 0L) d.deletePending(pendingId)
+    }
+
+    /** One save for a custom split: drop rows that were removed, write the rest as a set. */
+    suspend fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long) = db.withTransaction {
+        val keep = rows.map { it.id }.toSet()
+        removeIds.distinct().filter { it != 0L && it !in keep }.forEach { id ->
+            d.txnById(id)?.let { delete(it) }   // same recycle bin and history as every other delete
+        }
+        if (rows.isEmpty()) {
+            if (pendingId != 0L) d.deletePending(pendingId)
+            return@withTransaction
+        }
+        rows.forEach { save(it) }
+        val first = rows.first()
+        if (first.id == 0L && repeat != "NEVER" && rows.none { splitGroupId(it.items) != 0L }) d.insertRecurring(
+            Recurring(
+                type = first.type, amount = first.amount, merchant = first.merchant, note = first.note,
+                category = first.category, accountId = first.accountId, toAccountId = first.toAccountId,
+                tag = first.tag, excludeFromBudget = first.excludeFromBudget, freq = repeat,
+                nextDue = nextDate(first.date, repeat)
             )
         )
         if (pendingId != 0L) d.deletePending(pendingId)
@@ -266,6 +325,16 @@ class Repository(private val db: AppDatabase) {
         }
         d.allTxns().filter { it.personId == id }.forEach { t ->
             record("TXN", t.id, "PERSON_DETACH", t.asJson().toString())
+        }
+        // Split metadata is separate from personId; scrub it too, or editing an old split
+        // would silently recreate a balance for a person who no longer exists.
+        d.allTxns().forEach { t ->
+            val sp = parseSplit(t.items)
+            if (sp != null && id in sp.shares) d.update(t.copy(items = attachSplit(t.items, sp.copy(shares = sp.shares - id))))
+        }
+        d.allDeletedTxns().forEach { item ->
+            val sp = parseSplit(item.items)
+            if (sp != null && id in sp.shares) d.updateDeletedTxn(item.copy(items = attachSplit(item.items, sp.copy(shares = sp.shares - id))))
         }
         d.detachPerson(id)
         d.detachDeletedPerson(id)
@@ -438,12 +507,12 @@ class Repository(private val db: AppDatabase) {
         budget: Double, note: String, members: List<Long>
     ): Long = db.withTransaction {
         val trimmed = name.trim()
-        require(trimmed.isNotBlank()) { "Trip name is required." }
-        require(startDate in 0L..4_102_444_800_000L && endDate in startDate..4_102_444_800_000L) { "Invalid trip dates." }
-        require(budget >= 0.0 && budget.isFinite() && budget <= 1_000_000_000.0) { "Invalid trip budget." }
+        require(trimmed.isNotBlank()) { "Event name is required." }
+        require(startDate in 0L..4_102_444_800_000L && endDate in startDate..4_102_444_800_000L) { "Invalid event dates." }
+        require(budget >= 0.0 && budget.isFinite() && budget <= 1_000_000_000.0) { "Invalid event budget." }
         val people = members.filter { it != 0L }.distinct()
         val known = d.allPersons().map { it.id }.toSet()
-        require(people.all { it in known }) { "Trip references a missing person." }
+        require(people.all { it in known }) { "Event references a missing person." }
         val now = System.currentTimeMillis()
         val cleanPlace = place.trim().take(80)
         val cleanNote = note.trim().take(300)
@@ -452,7 +521,7 @@ class Repository(private val db: AppDatabase) {
             d.insertTrip(Trip(name = cleanName, place = cleanPlace, startDate = startDate, endDate = endDate,
                 budget = round2(budget), note = cleanNote, createdAt = now))
         } else {
-            val old = d.tripById(id) ?: throw IllegalArgumentException("Trip not found.")
+            val old = d.tripById(id) ?: throw IllegalArgumentException("Event not found.")
             d.updateTrip(old.copy(name = cleanName, place = cleanPlace, startDate = startDate,
                 endDate = endDate, budget = round2(budget), note = cleanNote))
             id
@@ -493,21 +562,21 @@ class Repository(private val db: AppDatabase) {
         tripId: Long, title: String, amount: Double, payer: Long, participants: List<Long>,
         weights: Map<Long, Double>, accountId: Long, date: Long
     ) = db.withTransaction {
-        val trip = d.tripById(tripId) ?: throw IllegalArgumentException("Trip not found.")
-        require(!trip.archived) { "Trip is archived." }
-        val cleanTitle = title.trim().ifBlank { "Trip expense" }
+        val trip = d.tripById(tripId) ?: throw IllegalArgumentException("Event not found.")
+        require(!trip.archived) { "Event is archived." }
+        val cleanTitle = title.trim().ifBlank { "Event expense" }
         require(amount > 0.0 && amount.isFinite() && amount <= 1_000_000_000.0) { "Invalid amount." }
         require(date in 0L..4_102_444_800_000L) { "Expense date out of range." }
         val members = d.allTripMembers().filter { it.tripId == tripId }.map { it.personId }.toSet()
         val sharesOf = participants.distinct()
         require(sharesOf.isNotEmpty() && payer in sharesOf) { "Payer must be one of the people sharing this." }
-        require(sharesOf.all { it in members }) { "Choose people from this trip." }
+        require(sharesOf.all { it in members }) { "Choose people from this event." }
         require(weights.values.all { it >= 0.0 && it.isFinite() } && weights.values.any { it > 0.0 }) { "Invalid split weights." }
         if (payer == 0L) require(accountId != 0L) { "Choose an account for your payment." }
         val cents = splitCents(Math.round(amount * 100.0), sharesOf.map { it to (weights[it] ?: 1.0) })
         val now = System.currentTimeMillis()
         val label = cleanTitle.take(60)
-        val note = "Trip · $label"
+        val note = "Event · $label"
         sharesOf.filter { it != payer }.forEach { p ->
             val share = cents[p] ?: 0L
             if (share > 0L) d.insertTripDebt(TripDebt(tripId = tripId, fromPersonId = p, toPersonId = payer,
@@ -530,7 +599,7 @@ class Repository(private val db: AppDatabase) {
                 tripId = tripId, createdAt = now))
         }
         val updatedSpent = round2(trip.spent + amount)
-        require(updatedSpent <= 1_000_000_000.0) { "Trip total is too large." }
+        require(updatedSpent <= 1_000_000_000.0) { "Event total is too large." }
         d.updateTrip(trip.copy(spent = updatedSpent))
         record("TRIP", tripId, "EXPENSE", JSONObject().put("title", label).put("amount", amount)
             .put("payer", payer).toString())
@@ -548,11 +617,11 @@ class Repository(private val db: AppDatabase) {
             require(accountId != 0L) { "Choose an account." }
             val other = if (debt.fromPersonId == 0L) debt.toPersonId else debt.fromPersonId
             val t = if (debt.fromPersonId == 0L) {
-                Txn(type = "PERSON_OUT", amount = debt.amount, note = message.ifBlank { "Trip · settled" },
+                Txn(type = "PERSON_OUT", amount = debt.amount, note = message.ifBlank { "Event · settled" },
                     date = today(), category = "People", accountId = accountId, personId = other,
                     owed = debt.amount, tripId = debt.tripId, createdAt = System.currentTimeMillis())
             } else {
-                Txn(type = "PERSON_IN", amount = debt.amount, note = message.ifBlank { "Trip · settled" },
+                Txn(type = "PERSON_IN", amount = debt.amount, note = message.ifBlank { "Event · settled" },
                     date = today(), category = "People", accountId = accountId, personId = other,
                     owed = -debt.amount, tripId = debt.tripId, createdAt = System.currentTimeMillis())
             }

@@ -13,12 +13,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Event
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Receipt
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -27,7 +30,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -66,50 +68,28 @@ private fun IconChoice(label: String, icon: ImageVector, selected: Boolean, badg
             Icon(icon, null, tint = if (selected) L.accent else L.text, modifier = Modifier.size(22.dp))
             if (selected) Text("✓", color = L.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.TopEnd).padding(3.dp))
-            if (badge != null && !selected) Text(badge, color = L.muted, fontSize = 10.sp,
+            if (badge != null && !selected) Text(badge, color = L.muted, fontSize = 12.sp,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp))
         }
         Spacer(Modifier.height(3.dp))
-        Text(label, color = if (selected) L.text else L.muted, fontSize = 11.sp, maxLines = 1, lineHeight = 13.sp)
+        Text(label, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 1, lineHeight = 14.sp)
     }
 }
 
-/** Person tile keeps the saved photo/initial, but matches the head tile shape. */
+/** A simple pill: avatar + name. Selected = accent tint, no tick and no stacked borders. */
 @Composable
-private fun PersonChoice(name: String, file: String, selected: Boolean, onClick: () -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier.padding(3.dp).size(50.dp).clip(RoundedCornerShape(16.dp))
-                .background(if (selected) L.accent.copy(alpha = 0.16f) else L.bg)
-                .border(1.dp, if (selected) L.accent else L.border, RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Avatar(name, file, size = 42)
-            if (selected) Text("✓", color = L.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp))
-        }
-        Spacer(Modifier.height(3.dp))
-        Text(name, color = if (selected) L.text else L.muted, fontSize = 11.sp, maxLines = 1, lineHeight = 13.sp)
-    }
-}
-
-/** Merchant tiles are plain rectangles: names are text, so an icon would make them all look alike. */
-@Composable
-private fun MerchantChoice(name: String, selected: Boolean, onClick: () -> Unit) {
+private fun PersonChip(name: String, file: String, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    Box(
-        Modifier.width(92.dp).height(48.dp).clip(shape).tactile(onClick)
-            .background(if (selected) L.accent.copy(alpha = 0.16f) else L.bg)
-            .border(1.dp, if (selected) L.accent else L.border, shape),
-        contentAlignment = Alignment.Center
+    Row(
+        Modifier.clip(shape).tactile(onClick)
+            .background(if (selected) L.accent.copy(alpha = 0.18f) else L.bg)
+            .border(1.dp, if (selected) L.accent else L.border, shape)
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text(name, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 2,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center, lineHeight = 14.sp)
-        if (selected) Text("✓", color = L.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-            modifier = Modifier.align(Alignment.TopEnd).padding(3.dp))
+        Avatar(name, file, 26)
+        Text(name, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 1)
     }
 }
 
@@ -119,13 +99,14 @@ fun adjValue(a: Adj, subtotal: Double): Double {
     return a.sign * v
 }
 
-fun itemsJson(items: List<LineItem>, adjs: List<Adj>, subtotal: Double): String {
+fun itemsJson(items: List<LineItem>, adjs: List<Adj>, subtotal: Double, split: SplitInfo? = null): String {
     val ia = JSONArray()
     items.filter { it.name.isNotBlank() || (it.price.toDoubleOrNull() ?: 0.0) > 0 }
         .forEach { ia.put(JSONArray().put(it.name.trim()).put(it.price.toDoubleOrNull() ?: 0.0)) }
     val aa = JSONArray()
     adjs.forEach { val v = adjValue(it, subtotal); if (v != 0.0) aa.put(JSONArray().put(it.label.trim()).put(v)) }
-    return if (ia.length() == 0) "" else JSONObject().put("i", ia).put("a", aa).toString()
+    val bill = if (ia.length() == 0) "" else JSONObject().put("i", ia).put("a", aa).toString()
+    return attachSplit(bill, split)
 }
 
 fun parseItems(json: String): Pair<List<LineItem>, List<Adj>> = try {
@@ -165,42 +146,55 @@ private fun Quiet(
     )
 }
 
-/** Receipt-style breakdown: items, discounts / charges, and a live total. */
+/** A bill breakdown: items first, then discounts/charges, then a live total. */
 @Composable
 private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtotal: Double, total: Double) {
     val shape = RoundedCornerShape(18.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(L.bg).border(1.dp, L.border, shape).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Receipt, null, tint = L.muted, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.width(8.dp)); Cap("Your bill")
+            Spacer(Modifier.width(8.dp))
+            Cap("Bill breakdown", color = L.text)
+            Spacer(Modifier.weight(1f))
+            InfoTip("Add what you bought, then any discount or extra charge. The total fills the amount above.")
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(12.dp))
+        Cap("Items", color = L.muted)
+        Spacer(Modifier.height(2.dp))
         items.forEachIndexed { i, it ->
             Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("•", color = L.muted, fontSize = 15.sp)
+                Box(Modifier.size(20.dp).clip(CircleShape).background(L.surface), contentAlignment = Alignment.Center) {
+                    Num("${i + 1}", size = 12.sp, color = L.muted)
+                }
                 Spacer(Modifier.width(10.dp))
-                Quiet(it.name, { v -> items[i] = it.copy(name = v) }, "Item", Modifier.weight(1f))
+                Quiet(it.name, { v -> items[i] = it.copy(name = v) }, "Item name", Modifier.weight(1f))
                 Quiet(it.price, { v -> items[i] = it.copy(price = cleanAmount(v)) }, "0.00", Modifier.width(84.dp), KeyboardType.Decimal, right = true)
-                Icon(Icons.Rounded.Close, "Remove", tint = L.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).clickable { if (items.size > 1) items.removeAt(i) else items[0] = LineItem() })
+                Icon(Icons.Rounded.Close, "Remove item", tint = L.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).clickable { if (items.size > 1) items.removeAt(i) else items[0] = LineItem() })
             }
             Hairline()
         }
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("+ Item", false) { items.add(LineItem()) }
-            Chip("+ Discount", false) { adjs.add(Adj("Discount", "", -1)) }
-            Chip("+ Tax / delivery", false) { adjs.add(Adj("Delivery", "", 1)) }
+            Chip("+ Add item", false) { items.add(LineItem()) }
         }
-        if (adjs.isNotEmpty()) Spacer(Modifier.height(8.dp))
+        if (adjs.isNotEmpty()) {
+            Spacer(Modifier.height(14.dp))
+            Cap("Adjustments", color = L.muted)
+            Spacer(Modifier.height(2.dp))
+        }
         adjs.forEachIndexed { i, a ->
             Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (a.sign < 0) "−" else "+", color = if (a.sign < 0) L.green else L.muted, fontSize = 15.sp)
                 Spacer(Modifier.width(10.dp))
                 Quiet(a.label, { v -> adjs[i] = a.copy(label = v) }, if (a.sign < 0) "Discount" else "Charge", Modifier.weight(1f))
                 Quiet(a.amount, { v -> adjs[i] = a.copy(amount = v.filter { c -> c.isDigit() || c == '.' || c == '%' }.take(9)) }, if (a.sign < 0) "₹ or 10%" else "0.00", Modifier.width(96.dp), right = true)
-                Icon(Icons.Rounded.Close, "Remove", tint = L.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).clickable { adjs.removeAt(i) })
+                Icon(Icons.Rounded.Close, "Remove adjustment", tint = L.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).clickable { adjs.removeAt(i) })
             }
         }
-        Spacer(Modifier.height(10.dp))
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("+ Discount", false) { adjs.add(Adj("Discount", "", -1)) }
+            Chip("+ Charge", false) { adjs.add(Adj("Charge", "", 1)) }
+        }
+        Spacer(Modifier.height(12.dp))
         Hairline()
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Subtotal", color = L.muted, fontSize = 13.sp); Num(inr(subtotal), size = 13.sp, color = L.muted)
@@ -213,8 +207,8 @@ private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtot
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Total", color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Num(inr(total), size = 18.sp, weight = FontWeight.Medium)
+            Text("Total", color = L.text, fontSize = 15.sp)
+            Num(inr(total), size = 18.sp)
         }
     }
 }
@@ -227,7 +221,7 @@ fun AddEditTransactionSheet(
     people: List<Person>, groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
     lastTrip: () -> Txn?, places: () -> List<String>, routes: () -> List<Pair<String, String>>,
     onAddPerson: (String, (Long) -> Unit) -> Unit,
-    onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (Txn, String) -> Unit
+    onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (List<Txn>, String) -> Unit
 ) {
     val isNew = d.id == 0L
     var type by remember { mutableStateOf(d.type) }
@@ -244,23 +238,23 @@ fun AddEditTransactionSheet(
     var routeFrom by remember { mutableStateOf(d.routeFrom) }
     var routeTo by remember { mutableStateOf(d.routeTo) }
     var editingTo by remember { mutableStateOf(false) }
-    var personId by remember { mutableLongStateOf(d.personId) }
+    val livePeople = people.map { it.id }.toSet()
+    val initialShares = d.splitShares.ifEmpty {
+        if (d.personId != 0L && d.owed > 0 && d.personId in livePeople) mapOf(d.personId to d.owed) else emptyMap()
+    }.filterKeys { it == 0L || it in livePeople }   // removed people never come back from old metadata
+    var peopleSel by remember { mutableStateOf(initialShares.keys.filter { it != 0L }.toSet()) }
+    var shares by remember { mutableStateOf(initialShares.mapValues { fmtAmt(it.value) }) }
     var tripId by remember { mutableLongStateOf(d.tripId) }
-    var split by remember { mutableStateOf(d.split) }
-    var share by remember { mutableStateOf(d.share) }
-    var shareTouched by remember { mutableStateOf(d.share.isNotBlank()) }
     var addingPerson by remember { mutableStateOf(false) }
     val parsed = remember { if (d.items.isNotBlank()) parseItems(d.items) else emptyList<LineItem>() to emptyList<Adj>() }
-    var itemized by remember { mutableStateOf(d.items.isNotBlank()) }
+    var itemized by remember { mutableStateOf(parsed.first.isNotEmpty()) }   // split-only JSON is not a bill
     val items = remember { mutableStateListOf<LineItem>().also { it.addAll(parsed.first.ifEmpty { listOf(LineItem(), LineItem()) }) } }
     val adjs = remember { mutableStateListOf<Adj>().also { it.addAll(parsed.second) } }
     var error by remember { mutableStateOf("") }
     var showDate by remember { mutableStateOf(false) }
     var showHeads by remember { mutableStateOf(false) }
-    var newHead by remember { mutableStateOf(false) }
     var showMerchants by remember { mutableStateOf(false) }
-    var newMerchant by remember { mutableStateOf(false) }
-    var showMore by remember { mutableStateOf(!isNew) }
+    var showMore by remember { mutableStateOf(!isNew || d.type == "TRANSFER") }
     var groupFilter by remember { mutableLongStateOf(0L) }   // just narrows the people row; never saved as a head
     var catTouched by remember { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
     var accTouched by remember { mutableStateOf(!isNew || d.pendingId != 0L) }
@@ -275,7 +269,6 @@ fun AddEditTransactionSheet(
         if (isNew && d.merchant.isNotBlank()) lookup(d.merchant)?.let { if (it.type == type) { category = it.category; if (tag.isBlank()) tag = it.tag } }
         if (isNew && d.amount.isBlank()) { delay(300); runCatching { focus.requestFocus() } }   // opens the normal number pad
     }
-
     val kind = if (type == "INCOME") "INCOME" else "EXPENSE"
     val headNames = heads.filter { it.kind == kind }.map { it.name }
     val order = if (kind == "INCOME") DEFAULT_INCOME_CATEGORIES else DEFAULT_EXPENSE_CATEGORIES
@@ -285,8 +278,6 @@ fun AddEditTransactionSheet(
         )
     }
     val quick = baseQuick.take(4)   // most used stays in its normal place; the picked head is shown in the label
-    val topMerchants = remember(merchantNames) { merchantNames.take(12) }
-    val merchantRow = ((if (merchant.isNotBlank()) listOf(merchant.trim()) else emptyList()) + topMerchants).distinct().take(4)
     fun accLabel(a: Account) = if (a.archived) "${a.name} (archived)" else a.name
     val accOptions = activeAccounts.map { accLabel(it) to it.id }
     val accName = { id: Long -> activeAccounts.firstOrNull { it.id == id }?.let { a -> accLabel(a) } ?: "Select" }
@@ -297,15 +288,36 @@ fun AddEditTransactionSheet(
     val subtotal = items.sumOf { it.price.toDoubleOrNull() ?: 0.0 }
     val itemTotal = round2(subtotal + adjs.sumOf { adjValue(it, subtotal) })
     val totalValue: Double? = if (itemized) itemTotal else amount.toDoubleOrNull()
-    val half = round2((totalValue ?: 0.0) / 2)
-    val shareValue = if (shareTouched) share.toDoubleOrNull() ?: 0.0 else half
-    val personName = people.firstOrNull { it.id == personId }?.name ?: ""
+    val baseTotal = totalValue ?: 0.0
+    val equalShare = round2(baseTotal / (peopleSel.size + 1))
+    // Equal shares are only a starting point; typed numbers are never overwritten.
+    LaunchedEffect(peopleSel, totalValue) {
+        if (peopleSel.isNotEmpty()) shares = peopleSel.associateWith { shares[it] ?: fmtAmt(equalShare) }
+    }
+    // A cleared field means zero; a missing field means "not chosen yet" and still gets the equal share.
+    fun shareOf(id: Long): Double = shares[id]?.let { it.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 } ?: equalShare
+    // Round each share before summing, so the You row makes the ledger rows add up exactly.
+    val othersTotal = peopleSel.sumOf { round2(shareOf(it)) }
+    val yourShare = round2(baseTotal - othersTotal)
+    val splitError = if (peopleSel.isNotEmpty() && yourShare < 0.0) "Shares add up to more than the bill." else ""
+    // The ViewModel always supplies a collision-checked id; never derive one from the clock here.
+    val groupId = d.splitGroupId
     val signColor = when (type) { "EXPENSE" -> L.red; "INCOME" -> L.green; else -> L.muted }
     val signText = when (type) { "EXPENSE" -> "−"; "INCOME" -> "+"; else -> "" }
 
     fun fill(t: Txn) {
         merchant = t.merchant; note = t.note; amount = fmtAmt(t.amount); category = t.category
         accId = t.accountId; tag = t.tag; catTouched = true; accTouched = true
+        exclude = t.excludeFromBudget; tripId = t.tripId
+        val bill = parseItems(t.items)
+        items.clear(); items.addAll(bill.first.ifEmpty { listOf(LineItem(), LineItem()) })
+        adjs.clear(); adjs.addAll(bill.second)
+        itemized = bill.first.isNotEmpty()
+        val sp = parseSplit(t.items)
+        val oldShares = (sp?.shares ?: if (t.personId != 0L && t.owed > 0) mapOf(t.personId to t.owed) else emptyMap())
+            .filterKeys { it == 0L || it in livePeople }
+        peopleSel = oldShares.keys.filter { it != 0L }.toSet()
+        shares = oldShares.mapValues { fmtAmt(it.value) }
     }
     fun onMerchant(s: String) {
         merchant = s
@@ -323,6 +335,7 @@ fun AddEditTransactionSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        windowInsets = WindowInsets(0, 0, 0, 0),   // keep the sheet anchored when the keypad opens
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
     ) {
         Column(
@@ -342,23 +355,18 @@ fun AddEditTransactionSheet(
                     onDismiss()
                 }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete transaction", tint = L.red) }
             }
-            // ---- what kind of entry: plain words, no + / − guessing
-            val shape = RoundedCornerShape(16.dp)
-            Row(Modifier.fillMaxWidth().clip(shape).background(L.bg).border(1.dp, L.border, shape).padding(4.dp)) {
-                listOf("EXPENSE" to "Expense", "INCOME" to "Income", "TRANSFER" to "Transfer").forEach { (k, label) ->
-                    val sel = type == k
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(if (sel) L.accent else Color.Transparent)
-                            .clickable {
-                                type = k
-                                val nk = if (k == "INCOME") "INCOME" else "EXPENSE"
-                                val names = heads.filter { it.kind == nk }.map { it.name }
-                                if (category !in names) { category = ""; catTouched = false }
-                            }.padding(vertical = 9.dp),
-                        contentAlignment = Alignment.Center
-                    ) { Text(label, color = if (sel) L.onAccent else L.text, fontSize = 13.sp, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal) }
-                }
-            }
+            // ---- what kind of entry: compact icons, heads follow the choice
+            EntryTypeSwitch(
+                selected = type,
+                onSelect = { k ->
+                    type = k
+                    if (k == "TRANSFER") { itemized = false; showMore = true }
+                    val nk = if (k == "INCOME") "INCOME" else "EXPENSE"
+                    val names = heads.filter { it.kind == nk }.map { it.name }
+                    if (category !in names) { category = ""; catTouched = false }
+                },
+                modifier = Modifier.fillMaxWidth()
+            )
 
             // ---- amount: the normal number pad
             Column {
@@ -371,7 +379,7 @@ fun AddEditTransactionSheet(
                     ) {
                         Icon(Icons.Rounded.Receipt, null, tint = if (itemized) L.onAccent else L.text, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (itemized) "Itemised" else "Itemise", color = if (itemized) L.onAccent else L.text, fontSize = 12.sp)
+                        Text(if (itemized) "Breakdown" else "Break down", color = if (itemized) L.onAccent else L.text, fontSize = 12.sp)
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -397,9 +405,12 @@ fun AddEditTransactionSheet(
             val chips = if (isNew) recents.filter { it.type == type }.take(6) else emptyList()
             if (chips.isNotEmpty() && amount.isEmpty() && !itemized) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Cap("Recent")
+                    Cap("Recent", color = L.text)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        chips.forEach { t -> Chip(t.note.ifBlank { t.merchant } + " · " + fmtAmt(t.amount), false) { fill(t) } }
+                        chips.forEach { t ->
+                            val n = itemCount(t.items)
+                            Chip(t.note.ifBlank { t.merchant } + " · " + fmtAmt(t.amount) + if (n > 0) " · $n items" else "", false) { fill(t) }
+                        }
                     }
                 }
             }
@@ -407,32 +418,35 @@ fun AddEditTransactionSheet(
             if (type != "TRANSFER") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        CapInfo("Head", "A head is this entry’s category. + adds a new one.", color = L.text)
+                        CapInfo("Head *", "Required. A head groups this entry. ... opens all heads.", color = L.text)
                         Cap(category.ifBlank { "Pick one" }, color = if (category.isBlank()) L.red else L.text)
                     }
-                    HeadStrip(quick, category, onPick = { category = it; catTouched = true }, onNew = { newHead = true }, onMore = { showHeads = true })
+                    HeadStrip(quick, category, onPick = { category = it; catTouched = true }, onMore = { showHeads = true })
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                    CapInfo("Merchant", "Where you paid. Optional.", color = L.text)
-                    Cap(merchant.ifBlank { "Skip" }, color = if (merchant.isBlank()) L.muted else L.text)
-                }
-                if (newMerchant) {
-                    Field("Merchant", merchant, ::onMerchant)
-                    val matches = if (isNew && merchant.isNotBlank())
-                        merchantNames.filter { it.contains(merchant.trim(), true) && !it.equals(merchant.trim(), true) }.take(4) else emptyList()
-                    if (matches.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        matches.forEach { m -> MerchantChoice(m, false) { onMerchant(m); newMerchant = false } }
-                    }
-                } else Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    merchantRow.forEach { m ->
-                        val on = m.equals(merchant.trim(), true)
-                        MerchantChoice(m, on) { if (on) onMerchant("") else onMerchant(m) }
-                    }
-                    MerchantChoice("+ New", false) { newMerchant = true }
-                    MerchantChoice("All", false) { showMerchants = true }
+                CapInfo("Merchant", "Search past names or add a new one. Optional.", color = L.text)
+                val ms = RoundedCornerShape(12.dp)
+                Row(
+                    Modifier.fillMaxWidth().clip(ms).tactile { showMerchants = true }
+                        .background(L.bg).border(1.dp, L.border, ms).padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Search, contentDescription = null, tint = L.muted, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        merchant.ifBlank { "Search or add merchant" },
+                        color = if (merchant.isBlank()) L.muted else L.text,
+                        fontSize = 16.sp,
+                        modifier = Modifier.weight(1f), maxLines = 1
+                    )
+                    if (merchant.isNotBlank()) Icon(
+                        Icons.Rounded.Close, "Clear merchant", tint = L.muted,
+                        modifier = Modifier.size(18.dp).clickable { onMerchant("") }
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = L.muted, modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -445,22 +459,22 @@ fun AddEditTransactionSheet(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Cap(if (showMore) "Less" else "More",
                     Modifier.clickable { showMore = !showMore }.padding(vertical = 4.dp), color = L.text)
-                InfoTip("People, groups, owed, route, date, tag, trip and repeat.")
+                InfoTip("People, custom shares, event, route, date, tag and repeat.")
             }
             if (showMore) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     // People and occasion groups share one row of tiles. A group only narrows
                     // the people shown; it never becomes a head or changes the chosen head.
                     if (type == "EXPENSE") {
-                        val selectedPerson = people.firstOrNull { it.id == personId }
+                        val selected = people.filter { it.id in peopleSel }
                         val shownPeople = if (groupFilter == 0L) people else
                             (people.filter { p -> groupMembers.any { m -> m.groupId == groupFilter && m.personId == p.id } }
-                                + listOfNotNull(selectedPerson)).distinctBy { it.id }
+                                + selected).distinctBy { it.id }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CapInfo("For", "A group only filters people. The head stays the same.", color = L.text)
+                            CapInfo("For", "Tap people to split. Groups only filter names; events only link the entry.", color = L.text)
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconChoice("Me", Icons.Rounded.Person, personId == 0L && groupFilter == 0L) {
-                                    personId = 0; groupFilter = 0
+                                IconChoice("Just me", Icons.Rounded.Person, peopleSel.isEmpty()) {
+                                    peopleSel = emptySet(); groupFilter = 0L
                                 }
                                 groups.forEach { g ->
                                     IconChoice(g.name, Icons.Rounded.Group, groupFilter == g.id,
@@ -468,31 +482,38 @@ fun AddEditTransactionSheet(
                                         groupFilter = if (groupFilter == g.id) 0L else g.id
                                     }
                                 }
+                                trips.forEach { t ->
+                                    IconChoice(t.name.take(12), Icons.Rounded.Event, tripId == t.id) {
+                                        tripId = if (tripId == t.id) 0L else t.id
+                                    }
+                                }
                                 shownPeople.forEach { p ->
-                                    PersonChoice(p.name, p.photoUri, personId == p.id) { personId = p.id }
+                                    PersonChip(p.name, p.photoUri, p.id in peopleSel) {
+                                        peopleSel = if (p.id in peopleSel) peopleSel - p.id else peopleSel + p.id
+                                    }
                                 }
-                                IconChoice("+", Icons.Rounded.Add, false) { groupFilter = 0; addingPerson = true }
+                                IconChoice("+", Icons.Rounded.Add, false) { addingPerson = true }
                             }
-                            if (personId != 0L) {
-                                CapInfo("Owed", "Note = no debt. Split = your share. Paid = they owe all.", color = L.text)
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    IconChoice("Note", Icons.Rounded.Receipt, split == "TAG") { split = "TAG" }
-                                    IconChoice("Split", Icons.Rounded.SwapHoriz, split == "SPLIT") { split = "SPLIT" }
-                                    IconChoice("Paid", Icons.Rounded.Payments, split == "FULL") { split = "FULL" }
+                            if (peopleSel.isNotEmpty()) {
+                                CapInfo("Shares", "What each person owes. 0 is allowed. Your share is the rest.", color = L.text)
+                                peopleSel.forEach { id ->
+                                    val p = people.firstOrNull { it.id == id }
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Avatar(p?.name ?: "?", p?.photoUri ?: "", 26)
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(p?.name ?: "Person", color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                                        Quiet(shares[id] ?: fmtAmt(equalShare), { v ->
+                                            shares = shares + (id to cleanAmount(v))
+                                        }, "0", Modifier.width(96.dp), KeyboardType.Decimal, right = true)
+                                    }
+                                    Hairline()
                                 }
-                                val tv = totalValue ?: 0.0
-                                Text(
-                                    when (split) {
-                                        "SPLIT" -> "$personName owes ${inr(shareValue)}"
-                                        "FULL" -> "$personName owes ${inr(tv)}"
-                                        else -> "No debt"
-                                    },
-                                    color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
-                                )
-                                if (split == "SPLIT") Field(
-                                    "$personName’s share", if (shareTouched) share else fmtAmt(half),
-                                    { share = cleanAmount(it); shareTouched = true }, kb = KeyboardType.Decimal
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Chip("Equal split", false) { shares = peopleSel.associateWith { fmtAmt(equalShare) } }
+                                    Num("You pay ${inr(yourShare.coerceAtLeast(0.0))}", size = 12.sp,
+                                        color = if (yourShare < -0.005) L.red else L.muted)
+                                }
+                                if (splitError.isNotBlank()) Text(splitError, color = L.red, fontSize = 12.sp)
                             }
                         }
                     }
@@ -519,7 +540,7 @@ fun AddEditTransactionSheet(
                             if (sugg.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 sugg.forEach { p -> Chip(p, false) { if (editingTo) routeTo = p else routeFrom = p } }
                             } else if (routeFrom.isBlank() && routeTo.isBlank() && usual.isNotEmpty()) {
-                                Cap("Usual routes")
+                                Cap("Usual routes", color = L.text)
                                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     usual.forEach { (a, b) -> Chip("$a → $b", false) { routeFrom = a; routeTo = b } }
                                 }
@@ -535,12 +556,6 @@ fun AddEditTransactionSheet(
                         Hairline()
                     }
                     if (type != "TRANSFER") Field("Tag", tag, { tag = it.replace("#", "") })
-                    if (type != "TRANSFER" && trips.isNotEmpty()) Picker(
-                        "Trip",
-                        trips.firstOrNull { it.id == tripId }?.name ?: "Not part of a trip",
-                        listOf("Not part of a trip" to 0L) + trips.map { it.name to it.id },
-                        { tripId = it }
-                    )
                     if (type == "EXPENSE") SwitchRow("Exclude from budget", exclude) { exclude = it }
                     if (isNew) Picker(
                         "Repeat",
@@ -560,28 +575,33 @@ fun AddEditTransactionSheet(
                     type != "TRANSFER" && category.isBlank() -> error = "Choose a head"
                     accId == 0L -> error = "Pick an account"
                     type == "TRANSFER" && (toId == 0L || toId == accId) -> error = "Pick two different accounts"
+                    splitError.isNotBlank() -> error = splitError
                     else -> {
-                        val keptOwed = if (d.personId == 0L) d.share.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 else 0.0
-                        val owed = if (type == "EXPENSE") {
-                            if (personId != 0L) when (split) {
-                                "SPLIT" -> minOf(shareValue, v); "FULL" -> v; else -> 0.0
-                            } else minOf(keptOwed, v)
-                        } else 0.0
-                        onSave(
-                            Txn(
-                                id = d.id, type = type, amount = round2(v),
-                                merchant = merchant.trim(), note = note.trim(), date = date,
-                                category = if (type == "TRANSFER") "Transfer" else category,
-                                accountId = accId, toAccountId = if (type == "TRANSFER") toId else null,
-                                tag = tag.trim(), excludeFromBudget = exclude && type == "EXPENSE",
-                                personId = if (type == "EXPENSE") personId else 0, owed = round2(owed),
-                                routeFrom = if (showTrip) routeFrom.trim() else "", routeTo = if (showTrip) routeTo.trim() else "",
-                                items = if (itemized && type == "EXPENSE") itemsJson(items, adjs, subtotal) else "",
-                                tripId = if (type == "TRANSFER") 0L else tripId,
-                                createdAt = d.createdAt
-                            ),
-                            if (isNew) repeat else "NEVER"
+                        val splitOn = type == "EXPENSE" && peopleSel.isNotEmpty()
+                        val exact = peopleSel.associateWith { round2(shareOf(it)) }
+                        val packed = attachSplit(
+                            if (itemized && type == "EXPENSE") itemsJson(items, adjs, subtotal) else "",
+                            if (splitOn) SplitInfo(groupId, exact) else null
                         )
+                        fun oldId(pid: Long): Long = d.splitRows.firstOrNull { it.personId == pid }?.id
+                            ?: if (d.splitRows.isEmpty() && pid == d.personId) d.id else 0L
+                        fun row(pid: Long, amount: Double) = Txn(
+                            id = oldId(pid), type = type, amount = round2(amount),
+                            merchant = merchant.trim(), note = note.trim(), date = date,
+                            category = if (type == "TRANSFER") "Transfer" else category,
+                            accountId = accId, toAccountId = if (type == "TRANSFER") toId else null,
+                            tag = tag.trim(), excludeFromBudget = exclude && type == "EXPENSE",
+                            personId = pid, owed = if (pid == 0L) 0.0 else round2(amount),
+                            routeFrom = if (showTrip) routeFrom.trim() else "", routeTo = if (showTrip) routeTo.trim() else "",
+                            items = packed, tripId = if (type == "TRANSFER") 0L else tripId,
+                            createdAt = d.createdAt
+                        )
+                        val rows = buildList {
+                            if (splitOn) exact.forEach { (pid, amount) -> add(row(pid, amount)) }
+                            if (!splitOn || yourShare > 0.0) add(row(0L, if (splitOn) yourShare else v))
+                        }
+                        // Repeating rows are single-row templates; never turn a split into one row later.
+                        onSave(rows, if (isNew && !splitOn) repeat else "NEVER")
                     }
                 }
             }, Modifier.fillMaxWidth())
@@ -594,7 +614,7 @@ fun AddEditTransactionSheet(
             onDismissRequest = { addingPerson = false }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
             title = { Cap("Add a person", color = L.text) },
             text = { Field("Name", nm, { nm = it.take(100) }) },
-            confirmButton = { TextButton({ if (nm.isNotBlank()) { onAddPerson(nm.trim()) { id -> personId = id; split = "TAG" }; addingPerson = false } }) { Text("Add") } },
+            confirmButton = { TextButton({ if (nm.isNotBlank()) { onAddPerson(nm.trim()) { id -> peopleSel = peopleSel + id }; addingPerson = false } }) { Text("Add") } },
             dismissButton = { TextButton({ addingPerson = false }) { Text("Cancel") } }
         )
     }
@@ -606,8 +626,7 @@ fun AddEditTransactionSheet(
         onDismiss = { showHeads = false }
     )
 
-    if (newHead) NewHeadDialog(kind, { n, k, ic -> onAddHead(n, k, ic); category = n; catTouched = true; newHead = false }, { newHead = false })
-    if (showMerchants) MerchantsSheet(merchantNames, merchant, { onMerchant(it); newMerchant = false; showMerchants = false }, { showMerchants = false })
+    if (showMerchants) MerchantsSheet(merchantNames, merchant, { onMerchant(it); showMerchants = false }, { showMerchants = false })
 
     if (showDate) {
         val st = rememberDatePickerState(

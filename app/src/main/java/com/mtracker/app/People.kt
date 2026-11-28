@@ -145,6 +145,8 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     var dialog by remember { mutableStateOf<String?>(null) }
     fun m(s: String) = if (hide) "••••" else s
     fun who(id: Long) = if (id == 0L) "You" else people.firstOrNull { it.id == id }?.name ?: "Removed person"
+    val openByGroup = remember(groupDebts) { groupDebts.filter { !it.settled }.groupBy { it.groupId } }
+    val membersByGroup = remember(groupMembers) { groupMembers.groupingBy { it.groupId }.eachCount() }
     val person = people.firstOrNull { it.id == openId }
 
     if (person == null) {
@@ -165,10 +167,10 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             if (groups.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Column {
-                    Cap("Groups", Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp))
+                    Cap("Groups", Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp), color = L.text)
                     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         groups.forEach { g ->
-                            val open = groupDebts.filter { it.groupId == g.id && !it.settled }
+                            val open = openByGroup[g.id].orEmpty()
                             val toYou = open.filter { it.toPersonId == 0L }.sumOf { it.amount }
                             val owe = open.filter { it.fromPersonId == 0L }.sumOf { it.amount }
                             val tone = if (toYou > 0.004) L.green else if (owe > 0.004) L.red else L.muted
@@ -177,17 +179,17 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 owe > 0.004 -> "you owe ${inr(owe)}"
                                 else -> "all settled"
                             }
-                            val count = groupMembers.count { it.groupId == g.id }
+                            val count = membersByGroup[g.id] ?: 0
                             Column(
                                 Modifier.width(158.dp).clip(RoundedCornerShape(18.dp)).background(L.surface)
                                     .border(1.dp, L.border, RoundedCornerShape(18.dp))
                                     .clickable { openGroupId = g.id; groupSettleError = "" }.padding(14.dp)
                             ) {
-                                Text(g.name, color = L.text, fontSize = 14.sp, maxLines = 1)
+                                Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
                                 Spacer(Modifier.height(6.dp))
                                 Num(m(line), size = 12.sp, color = tone)
                                 Spacer(Modifier.height(6.dp))
-                                Text("$count people · ${open.size} open", color = L.muted, fontSize = 11.sp, maxLines = 1)
+                                Text("$count people · ${open.size} open", color = L.muted, fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
@@ -195,7 +197,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             if (people.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Text("Split a bill, lend money, or buy something for a friend. Add someone to start.",
-                    color = L.muted, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(8.dp, 4.dp, 8.dp, 12.dp))
+                    color = L.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(8.dp, 4.dp, 8.dp, 12.dp))
             }
             items(people, key = { it.id }) { p ->
                 val b = bal[p.id] ?: 0.0
@@ -207,10 +209,10 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                 ) {
                     Avatar(p.name, p.photoUri, 50)
                     Spacer(Modifier.height(12.dp))
-                    Text(p.name, color = L.text, fontSize = 14.sp, maxLines = 1)
+                    Text(p.name, color = L.text, fontSize = 15.sp, maxLines = 1)
                     Spacer(Modifier.height(4.dp))
                     val tone = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted
-                    Num(m(shortBalance(b)), size = 11.sp, color = tone)
+                    Num(m(shortBalance(b)), size = 12.sp, color = tone)
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -236,7 +238,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                         Spacer(Modifier.width(16.dp))
                         Column {
                             Text(person.name, color = L.text, fontSize = 22.sp)
-                            Text(m(balanceText(b)), color = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted, fontSize = 14.sp)
+                            Num(m(balanceText(b)), size = 15.sp, color = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted)
                             val meta = listOfNotNull(person.relation.takeIf { it.isNotBlank() }, person.phone.takeIf { it.isNotBlank() }).joinToString(" · ")
                             if (meta.isNotBlank()) Text(meta, color = L.muted, fontSize = 12.sp)
                         }
@@ -256,7 +258,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     if (person.note.isNotBlank()) { Spacer(Modifier.height(12.dp)); Text(person.note, color = L.muted, fontSize = 13.sp, lineHeight = 18.sp) }
                 }
             }
-            item(key = "hist") { Cap("History", Modifier.padding(24.dp, 8.dp, 24.dp, 8.dp)) }
+            item(key = "hist") { Cap("History", Modifier.padding(24.dp, 8.dp, 24.dp, 8.dp), color = L.text) }
             if (mine.isEmpty()) item { Text("Nothing yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp)) }
             else item(key = "histlist") {
                 Panel(Modifier.padding(horizontal = 16.dp)) {
@@ -268,6 +270,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                             else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
                         }
                         val sub = dayLabel(t.date) + when {
+                            t.type == "EXPENSE" && splitGroupId(t.items) != 0L -> " · share ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed >= t.amount - 0.005 && t.owed > 0 -> " · you covered ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed > 0 -> " · bill ${inr(t.amount)} split"
                             t.type == "EXPENSE" -> " · noted only (${inr(t.amount)})"
@@ -315,7 +318,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
             title = { Cap("Remove ${target?.name ?: "person"}?", color = L.text) },
             text = {
                 Text("Their entries stay in your ledger but lose the person label. " +
-                    (if (debtCount > 0) "This also erases $debtCount trip/group debt(s), including ones between other people. This cannot be undone."
+                    (if (debtCount > 0) "This also erases $debtCount event/group debt(s), including ones between other people. This cannot be undone."
                     else "This cannot be undone."),
                     color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
             },
@@ -342,8 +345,8 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                         .mapNotNull { m -> people.firstOrNull { it.id == m.personId }?.name }
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(g.name, color = L.text, fontSize = 14.sp, maxLines = 1)
-                            Text(names.joinToString(", ").ifBlank { "No people" }, color = L.muted, fontSize = 11.sp, maxLines = 1)
+                            Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                            Text(names.joinToString(", ").ifBlank { "No people" }, color = L.muted, fontSize = 12.sp, maxLines = 1)
                         }
                         TextButton({ vm.deleteGroup(g.id) }) { Text("Remove", color = L.red, fontSize = 12.sp) }
                     }
@@ -382,8 +385,8 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     debts.forEach { d ->
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text("${who(d.fromPersonId)}  →  ${who(d.toPersonId)}", color = L.text, fontSize = 13.sp, maxLines = 1)
-                                Text(if (d.settled) "settled" else "open", color = if (d.settled) L.muted else L.accent, fontSize = 11.sp)
+                                Text("${who(d.fromPersonId)}  →  ${who(d.toPersonId)}", color = L.text, fontSize = 15.sp, maxLines = 1)
+                                Text(if (d.settled) "settled" else "open", color = if (d.settled) L.muted else L.accent, fontSize = 12.sp)
                             }
                             Num(m(inr(d.amount)), size = 13.sp, color = if (d.settled) L.muted else L.text)
                             if (!d.settled && (d.fromPersonId == 0L || d.toPersonId == 0L)) {
@@ -475,7 +478,7 @@ fun PersonDialog(person: Person?, canRemove: Boolean, onDismiss: () -> Unit, onS
                 }
                 if (photoError.isNotBlank()) Text(photoError, color = L.red, fontSize = 12.sp)
                 Field("Name", name, { name = it.take(100) })
-                Cap("Relation")
+                Cap("Relation", color = L.text)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Family", "Friend", "Colleague", "Other").forEach { r -> Chip(r, relation == r) { relation = if (relation == r) "" else r } }
                 }
@@ -573,7 +576,7 @@ private fun GroupDialog(
                                 ) {
                                     Avatar(p.name, p.photoUri, 38, selected = p.id in selected)
                                     Spacer(Modifier.height(6.dp))
-                                    Text(p.name, color = L.text, fontSize = 11.sp, maxLines = 1)
+                                    Text(p.name, color = L.text, fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                         }

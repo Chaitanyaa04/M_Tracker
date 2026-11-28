@@ -44,11 +44,11 @@ The repository is public because the app reads Releases without logging in. No s
 
 First install: download the APK from the Releases page and install it from your file manager. Allow "Install unknown apps" only for that source.
 
-Afterwards, the app checks GitHub daily and on resume. It shows one notification per new tag. Downloading is restricted to trusted GitHub HTTPS hosts, capped at 100 MB, checked against the installed signing certificate and package name, and installed only through Android's own confirmation screen.
+Afterwards, the app checks GitHub daily and on resume. The update source is pinned to the repository this build came from and cannot be changed from Settings. It shows one notification per new tag. Downloading is restricted to trusted GitHub Releases HTTPS hosts, capped at 100 MB, checked against the installed signing certificate and package name, required to have a higher Android version code than the installed app, and installed only through Android's own confirmation screen.
 
 ## Themes
 
-System, Paper (light), OLED (pure black) and Soft Dark (charcoal) are available in Settings. All four chips stay reachable on narrow screens; System dark uses Soft Dark, and OLED Black is pure black. The daily safe-to-spend card is off by default and can be enabled under Settings → Appearance.
+System, Paper (light), OLED (pure black) and Soft Dark (charcoal) are available in Settings. All four chips stay reachable on narrow screens; System dark uses Soft Dark, and OLED Black keeps a true black background with lighter card surfaces, outlines and secondary text so controls stay distinguishable. Appearance also controls balance signs and the daily safe-to-spend card, which is off by default. Budget and safe-to-spend bars are filled bars with a visible track and a pace marker.
 
 ## Home
 
@@ -56,7 +56,15 @@ Home shows **Today’s balance** or **Month balance** with a corner toggle. Posi
 
 ## Quick entry
 
-The centre **+** opens a small head tray first — **Most used**, then **All heads**, then a **+** tile after **Other**. Pick one and the entry sheet opens with that head already selected and the amount field focused. The chosen head keeps its normal place in the quick strip instead of jumping to the top. Fresh installs get fewer, broader default heads; old heads and transaction history stay available. People, occasion groups, split modes, travel route and date sit under **More**; a group only narrows the people tiles and never changes the head. New heads can still be created from the tray or entry sheet. Transfers skip the head step.
+The centre **+** opens a compact head chooser first — a fixed-height strip with a pinned `...` for the full tray. The full tray has **Most used**, then icon-led groups such as **Daily needs**, **Getting around**, **Home & bills**, **Fun & leisure**, **Health & care**, **Learning & work** and **Other**, with **+ New** last. Pick one and the entry sheet opens with that head already selected and the amount field focused. The chosen head keeps its normal place in the quick strip instead of jumping to the top. Fresh installs get fewer, broader default heads with clearer names; old heads and transaction history stay available. Head is required (`Head *`). Transfers skip the head step, and the compact Expense / Income / Transfer switch keeps the sheet height uniform. The sheet stays anchored when the keyboard opens.
+
+Under **More details**, the **For** row holds people, occasion groups and **Event** tiles together. A group only filters the people shown; an Event only links the entry and never filters people. Breakdown is under **Bill breakdown**, with **Items**, **Adjustments** and a live **Total**. Recent entries refill the full breakdown, including item lists, not just the amount.
+
+## Splits and events
+
+An expense can be split with several people at once. Each person has their own owed share, `0` is allowed, and **Equal split** resets the shares. Your share is whatever is left of the bill; the entry is saved as one ledger row per person plus a You row when you paid something. Editing loads every row of that split together, and deleting or undoing moves the whole set together. Split metadata is stored in the existing bill JSON, so old databases and backups keep working. Repeats are not created for custom splits, so a future occurrence can never silently collapse into one row.
+
+The visible word is **Event**; internal database and backup keys stay Trip-based for compatibility. The **Budgets** tab turns a monthly cap into a daily allowance and shows amount left and days left when **Show monthly detail** is on.
 
 ## Payment prompts
 
@@ -66,9 +74,9 @@ Add the payment apps you use under Settings → Payment reminders. Arthak only n
 
 - Backups are encrypted locally with AES-256-GCM using your passphrase and include the Recycle Bin and change history. Restore previews and validates the file before asking for confirmation, and makes an app-private safety snapshot first. If a backup folder and passphrase are configured, an encrypted copy is saved there too.
 - Deleted transactions go to a local Recycle Bin. Removing an account archives it and moves its ordinary transactions there, while settlement records stay so settled debts keep their money trail; restoring recreates a missing account if needed.
-- Settings → Change history shows a small local log of edits, deletions and restores.
+- Settings → Change history shows a small local log of edits, deletions and restores. Removing a split row during an edit also goes through the Recycle Bin. Removing a person scrubs their share from split metadata so no uncollectable balance is recreated.
 - Accounts support Bank, Cash, UPI, Wallet, Credit card and short custom types. Archived accounts are hidden from pickers but their past transactions are kept.
-- Heads can be reordered, hidden, renamed and re-iconed under Settings → Heads & icons. Hidden heads stay in past transactions but leave the pickers.
+- Heads can be reordered, hidden, renamed and re-iconed under Settings → Expense & income heads. Hidden heads stay in past transactions but leave the pickers. Settings is grouped as Look & safety, Entry & reminders, Your data and App & help.
 
 ## Flavors
 

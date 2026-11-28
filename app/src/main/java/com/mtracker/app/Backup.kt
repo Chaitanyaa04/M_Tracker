@@ -257,7 +257,7 @@ object BackupManager {
             pendingArr.length() <= MAX_OTHER && markArr.length() <= MAX_PERSONS) { "Backup exceeds allowed metadata limits." }
         require(deletedArr.length() <= MAX_TXNS && historyArr.length() <= MAX_HISTORY) { "Backup exceeds local history limits." }
         require(groupArr.length() <= MAX_OTHER && groupMemberArr.length() <= MAX_TXNS && groupDebtArr.length() <= MAX_TXNS) { "Backup exceeds group limits." }
-        require(tripArr.length() <= MAX_OTHER && tripMemberArr.length() <= MAX_TXNS && tripDebtArr.length() <= MAX_TXNS) { "Backup exceeds trip limits." }
+        require(tripArr.length() <= MAX_OTHER && tripMemberArr.length() <= MAX_TXNS && tripDebtArr.length() <= MAX_TXNS) { "Backup exceeds event limits." }
 
         val accs = (0 until accArr.length()).map { accArr.getJSONObject(it) }.map {
             val name = it.getString("name").trim()
@@ -281,6 +281,26 @@ object BackupManager {
             Person(it.getLong("id"), name, it.optString("rel", "").take(50), it.optString("phone", "").take(24),
                 it.optString("note", "").take(300), photo)
         }
+        val knownPersonIds = persons.map { it.id }.toSet()
+        // A split share must never resurrect a person who is not in this backup.
+        fun cleanItems(raw: String): String {
+            val sp = parseSplit(raw) ?: return raw
+            val kept = sp.shares.filterKeys { it == 0L || it in knownPersonIds }
+            return if (kept.size == sp.shares.size) raw else attachSplit(raw, sp.copy(shares = kept))
+        }
+
+        fun stableItems(raw: String): String = try {
+            JSONObject(raw).apply { remove("s") }.toString()
+        } catch (_: Exception) { "" }
+
+        /** Everything except share metadata must match across rows of one split. */
+        fun splitFingerprint(
+            type: String, date: Long, merchant: String, note: String, category: String,
+            accountId: Long, toAccountId: Long?, tag: String, exclude: Boolean,
+            routeFrom: String, routeTo: String, tripId: Long, items: String
+        ) = listOf(type, date.toString(), merchant, note, category,
+            accountId.toString(), toAccountId.toString(), tag, exclude.toString(),
+            routeFrom, routeTo, tripId.toString(), stableItems(items)).joinToString("\u001f")
 
         val txns = (0 until txnArr.length()).map { txnArr.getJSONObject(it) }.map {
             val type = it.getString("type").trim().uppercase()
@@ -296,11 +316,13 @@ object BackupManager {
             require(accId in accountIds || (type == "PERSON_ADJ" && accId == 0L)) { "Transaction references unknown account." }
             val toId = it.toOrNull("to")
             if (toId != null) require(toId in accountIds) { "Transfer references unknown destination account." }
+            val pid = it.optLong("person", 0)
+            require(pid == 0L || pid in knownPersonIds) { "Transaction references a missing person." }
             Txn(
                 it.getLong("id"), type, amt, it.getString("merchant").take(120), it.getString("note").take(500), date,
                 HeadsMath.cleanName(it.getString("category")), accId, toId, it.getString("tag").take(60), it.getBoolean("exclude"),
-                it.optLong("created", 0).coerceIn(0L, MAX_EPOCH_MS), it.optLong("person", 0), owed,
-                it.optString("from", "").take(100), it.optString("toPlace", "").take(100), it.optString("items", "").take(8_000),
+                it.optLong("created", 0).coerceIn(0L, MAX_EPOCH_MS), pid, owed,
+                it.optString("from", "").take(100), it.optString("toPlace", "").take(100), cleanItems(it.optString("items", "").take(8_000)),
                 it.optLong("trip", 0)
             )
         }
@@ -370,12 +392,14 @@ object BackupManager {
             if (toId != null) require(toId in accountIds) { "Recycled transfer references unknown destination." }
             val deletedAt = it.getLong("deletedAt")
             require(deletedAt in MIN_EPOCH_MS..MAX_EPOCH_MS) { "Recycle timestamp out of range." }
+            val pid = it.optLong("person", 0)
+            require(pid == 0L || pid in knownPersonIds) { "Recycled transaction references a missing person." }
             DeletedTxn(
                 it.getLong("id"), type, amt, it.getString("merchant").take(120), it.getString("note").take(500), date,
                 HeadsMath.cleanName(it.getString("category")), accId, toId, it.getString("tag").take(60), it.getBoolean("exclude"),
-                it.optLong("created", 0).coerceIn(0L, MAX_EPOCH_MS), it.optLong("person", 0),
+                it.optLong("created", 0).coerceIn(0L, MAX_EPOCH_MS), pid,
                 owed,
-                it.optString("from", "").take(100), it.optString("toPlace", "").take(100), it.optString("items", "").take(8_000), deletedAt,
+                it.optString("from", "").take(100), it.optString("toPlace", "").take(100), cleanItems(it.optString("items", "").take(8_000)), deletedAt,
                 it.optLong("trip", 0)
             )
         }
@@ -422,14 +446,14 @@ object BackupManager {
 
         val trips = (0 until tripArr.length()).map { tripArr.getJSONObject(it) }.map {
             val name = it.getString("name").trim()
-            require(name.isNotEmpty() && name.length <= 80) { "Invalid trip name." }
+            require(name.isNotEmpty() && name.length <= 80) { "Invalid event name." }
             val start = it.getLong("start")
             val end = it.getLong("end")
-            require(start in MIN_EPOCH_MS..MAX_EPOCH_MS && end in start..MAX_EPOCH_MS) { "Trip dates out of range." }
-            val budget = requireFinite(it.optDouble("budget", 0.0), "trip budget")
-            require(budget >= 0.0 && budget <= 1_000_000_000.0) { "Invalid trip budget." }
-            val spent = requireFinite(it.optDouble("spent", 0.0), "trip spent")
-            require(spent >= 0.0 && spent <= 1_000_000_000.0) { "Invalid trip spent." }
+            require(start in MIN_EPOCH_MS..MAX_EPOCH_MS && end in start..MAX_EPOCH_MS) { "Event dates out of range." }
+            val budget = requireFinite(it.optDouble("budget", 0.0), "event budget")
+            require(budget >= 0.0 && budget <= 1_000_000_000.0) { "Invalid event budget." }
+            val spent = requireFinite(it.optDouble("spent", 0.0), "event spent")
+            require(spent >= 0.0 && spent <= 1_000_000_000.0) { "Invalid event spent." }
             Trip(it.getLong("id"), name, it.optString("place", "").take(80), start, end, budget,
                 it.optString("note", "").take(300), it.optBoolean("archived", false),
                 it.optLong("created", 0L).coerceIn(0L, MAX_EPOCH_MS), spent)
@@ -438,7 +462,7 @@ object BackupManager {
         val tripMembers = (0 until tripMemberArr.length()).map { tripMemberArr.getJSONObject(it) }.map {
             val tid = it.getLong("trip")
             val pid = it.getLong("person")
-            require(tid in tripIds && (pid == 0L || pid in personIds)) { "Trip member references a missing row." }
+            require(tid in tripIds && (pid == 0L || pid in personIds)) { "Event member references a missing row." }
             TripMember(tid, pid)
         }
         val tripMemberPairs = tripMembers.map { it.tripId to it.personId }.toSet()
@@ -446,20 +470,20 @@ object BackupManager {
             val tid = it.getLong("trip")
             val from = it.getLong("from")
             val to = it.getLong("to")
-            require(tid in tripIds) { "Trip debt references a missing trip." }
+            require(tid in tripIds) { "Event debt references a missing event." }
             require(from != to && (from == 0L || from in personIds) && (to == 0L || to in personIds)) {
-                "Trip debt references a missing person."
+                "Event debt references a missing person."
             }
-            if (from != 0L) require((tid to from) in tripMemberPairs) { "Trip debtor is not in this trip." }
-            if (to != 0L) require((tid to to) in tripMemberPairs) { "Trip creditor is not in this trip." }
-            val amount = requireFinite(it.getDouble("amount"), "trip debt amount")
-            require(amount > 0.0 && amount <= 1_000_000_000.0) { "Invalid trip debt amount." }
+            if (from != 0L) require((tid to from) in tripMemberPairs) { "Event debtor is not in this event." }
+            if (to != 0L) require((tid to to) in tripMemberPairs) { "Event creditor is not in this event." }
+            val amount = requireFinite(it.getDouble("amount"), "event debt amount")
+            require(amount > 0.0 && amount <= 1_000_000_000.0) { "Invalid event debt amount." }
             TripDebt(it.getLong("id"), tid, from, to, amount, it.optBoolean("settled", false),
                 it.optString("note", "").take(200), it.optLong("created", 0L).coerceIn(0L, MAX_EPOCH_MS))
         }
         // Older backups have no trips, so every legacy link is zero and passes this check.
-        require(txns.all { it.tripId == 0L || it.tripId in tripIds }) { "Transaction references a missing trip." }
-        require(deleted.all { it.tripId == 0L || it.tripId in tripIds }) { "Recycled transaction references a missing trip." }
+        require(txns.all { it.tripId == 0L || it.tripId in tripIds }) { "Transaction references a missing event." }
+        require(deleted.all { it.tripId == 0L || it.tripId in tripIds }) { "Recycled transaction references a missing event." }
 
         fun requireUnique(ids: List<Long>, label: String) {
             require(ids.size == ids.toSet().size) { "Duplicate $label id in backup." }
@@ -473,15 +497,48 @@ object BackupManager {
         requireUnique(history.map { it.id }, "history")
         requireUnique(groups.map { it.id }, "group")
         requireUnique(groupDebts.map { it.id }, "group debt")
-        requireUnique(trips.map { it.id }, "trip")
-        requireUnique(tripDebts.map { it.id }, "trip debt")
+        requireUnique(trips.map { it.id }, "event")
+        requireUnique(tripDebts.map { it.id }, "event debt")
         require(groupMembers.map { it.groupId to it.personId }.toSet().size == groupMembers.size) { "Duplicate group member in backup." }
-        require(tripMemberPairs.size == tripMembers.size) { "Duplicate trip member in backup." }
+        require(tripMemberPairs.size == tripMembers.size) { "Duplicate event member in backup." }
         require(budgets.map { it.name }.toSet().size == budgets.size) { "Duplicate budget name in backup." }
         require(cats.map { it.name to it.kind }.toSet().size == cats.size) { "Duplicate head in backup." }
         require(marks.map { it.date }.toSet().size == marks.size) { "Duplicate day mark in backup." }
         require((txns.map { it.id }.toSet() intersect deleted.map { it.id }.toSet()).isEmpty()) {
             "Transaction id is also used in the recycle bin."
+        }
+
+        fun fp(t: Txn) = splitFingerprint(t.type, t.date, t.merchant, t.note, t.category,
+            t.accountId, t.toAccountId, t.tag, t.excludeFromBudget, t.routeFrom, t.routeTo, t.tripId, t.items)
+        fun fp(t: DeletedTxn) = splitFingerprint(t.type, t.date, t.merchant, t.note, t.category,
+            t.accountId, t.toAccountId, t.tag, t.excludeFromBudget, t.routeFrom, t.routeTo, t.tripId, t.items)
+        /** Each row is (group id, row id, person id); named people must be unique. Multiple You rows are valid after a person is removed. */
+        fun validateSplits(rows: List<Triple<Long, Long, Long>>, fingerprint: (Long) -> String, label: String): Set<Long> {
+            val byGroup = rows.groupBy { it.first }
+            byGroup.forEach { (_, members) ->
+                val named = members.map { it.third }.filter { it != 0L }
+                require(named.toSet().size == named.size) {
+                    "Duplicate person in $label split."
+                }
+                val first = fingerprint(members.first().second)
+                require(members.all { fingerprint(it.second) == first }) {
+                    "$label split rows do not describe the same bill."
+                }
+            }
+            return byGroup.keys
+        }
+        val txnById = txns.associateBy { it.id }
+        val deletedById = deleted.associateBy { it.id }
+        val liveSplitIds = validateSplits(
+            txns.mapNotNull { t -> parseSplit(t.items)?.let { Triple(it.groupId, t.id, t.personId) } },
+            { id -> fp(txnById.getValue(id)) }, "ledger"
+        )
+        val binnedSplitIds = validateSplits(
+            deleted.mapNotNull { t -> parseSplit(t.items)?.let { Triple(it.groupId, t.id, t.personId) } },
+            { id -> fp(deletedById.getValue(id)) }, "recycled"
+        )
+        require((liveSplitIds intersect binnedSplitIds).isEmpty()) {
+            "A split exists in both the ledger and the recycle bin."
         }
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,

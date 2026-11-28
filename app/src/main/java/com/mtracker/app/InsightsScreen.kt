@@ -95,7 +95,7 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     LazyColumn(modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(24.dp, 16.dp, 24.dp, 16.dp)) {
-                Cap("Total spend")
+                Cap("Total spend", color = L.text)
                 Spacer(Modifier.height(8.dp))
                 Num(inr(total), size = 44.sp, weight = FontWeight.Light)
                 Spacer(Modifier.height(16.dp))
@@ -108,7 +108,7 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         item {
             Column(Modifier.padding(24.dp, 20.dp)) {
-                Cap("Balance trend")
+                Cap("Balance trend", color = L.text)
                 Spacer(Modifier.height(8.dp))
                 if (series.size >= 2) {
                     val first = series.first(); val last = series.last(); val delta = last - first
@@ -128,7 +128,7 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         item {
             Column(Modifier.padding(24.dp, 20.dp)) {
-                Cap("Activity · last 16 weeks")
+                Cap("Activity · last 16 weeks", color = L.text)
                 Spacer(Modifier.height(12.dp))
                 Heatmap(spendByDay, logged) { d -> period = Triple(dayLabel(d), d, dayMillis(java.time.Instant.ofEpochMilli(d).atZone(ZoneId.systemDefault()).toLocalDate().plusDays(1))) }
             }
@@ -193,7 +193,7 @@ fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (String,
     }
     Column {
         Row(Modifier.fillMaxWidth().padding(24.dp, 24.dp, 24.dp, 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Cap("Cash flow · tap for details")
+            Cap("Cash flow · tap for details", color = L.text)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Chip("Day", mode == 0) { onMode(0) }
                 Chip("Month", mode == 1) { onMode(1) }
@@ -202,7 +202,7 @@ fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (String,
         Hairline()
         rows.forEach { (label, v, range) ->
             Row(Modifier.fillMaxWidth().clickable { onOpen(label, range.first, range.second) }.padding(24.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(label, color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Text(label, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Num(
                     if (v > 0.004) "+" + inr(v) else if (v < -0.004) "−" + inr(v) else inr(0.0), size = 14.sp,
                     color = if (v > 0.004) L.green else if (v < -0.004) L.red else L.muted
@@ -240,7 +240,7 @@ fun PeriodSheet(label: String, from: Long, to: Long, vm: MainViewModel, onDismis
         Spacer(Modifier.height(8.dp))
         Hairline()
         LazyColumn(Modifier.heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (list.isEmpty()) item { Text("Nothing logged.", color = L.muted, fontSize = 14.sp, modifier = Modifier.padding(24.dp)) }
+            if (list.isEmpty()) item { Text("Nothing logged.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp)) }
             items(list, key = { it.id }) { t ->
                 PeriodLine(t, names, people, onClick = {
                     if (!t.type.startsWith("PERSON")) { onDismiss(); vm.edit(t) }
@@ -290,7 +290,7 @@ private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, Strin
 @Composable
 fun Ranked(title: String, rows: List<Pair<String, Double>>, limit: Int = 8, heads: Boolean = false) {
     Column {
-        Cap(title, Modifier.padding(24.dp, 28.dp, 24.dp, 8.dp))
+        Cap(title, Modifier.padding(24.dp, 28.dp, 24.dp, 8.dp), color = L.text)
         Hairline()
         if (rows.isEmpty()) Text("No data in this period", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 14.dp))
         val max = rows.maxOfOrNull { it.second } ?: 1.0
@@ -299,7 +299,7 @@ fun Ranked(title: String, rows: List<Pair<String, Double>>, limit: Int = 8, head
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         if (heads) { HeadTile(n, 30.dp); Spacer(Modifier.width(12.dp)) }
-                        Text(n, color = L.text, fontSize = 14.sp, maxLines = 1)
+                        Text(n, color = L.text, fontSize = 15.sp, maxLines = 1)
                     }
                     Spacer(Modifier.width(12.dp))
                     Num(inr(v), size = 14.sp)
@@ -353,6 +353,6 @@ fun Heatmap(spendByDay: Map<Long, Double>, logged: Set<Long>, onDay: (Long) -> U
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text("Tap a day to see it. Darker = spent more · green = no-spend day · outline = nothing logged", color = L.muted, fontSize = 11.sp)
+        Text("Tap a day to see it. Darker = spent more · green = no-spend day · outline = nothing logged", color = L.muted, fontSize = 12.sp)
     }
 }

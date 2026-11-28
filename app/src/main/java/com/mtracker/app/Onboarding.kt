@@ -65,7 +65,7 @@ fun defaultAccount(label: String, accs: List<Account>): Long {
 }
 
 fun openAppInfo(c: Context) {
-    c.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)))
+    c.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)))
 }
 
 @Composable
@@ -76,7 +76,7 @@ fun LockScreen(onUnlock: () -> Unit) {
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Text("₹", fontSize = 72.sp, fontWeight = FontWeight.Light, color = L.text)
-            Cap("Arthak is locked")
+            Cap("Arthak is locked", color = L.text)
             MonoButton("Unlock", onUnlock)
         }
     }
@@ -142,12 +142,12 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                             Text("Arthak notices only which payment app you opened — never notification text, screens or amounts. It asks expense, income or wrong call; you type the details yourself. Optional, you can skip it.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
                             if (usageOk) Cap("Usage access granted", color = L.green)
                             else {
-                                MonoButton("Grant usage access", { ctx.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
+                                MonoButton("Grant usage access", { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
                                 Text("Toggle greyed out? Android restricts sideloaded apps. Open App info → ⋮ → “Allow restricted settings”, then try again.", color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
                                 MonoButton("Open App info", { openAppInfo(ctx) }, filled = false)
                             }
                             if (Build.VERSION.SDK_INT >= 33) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
-                            Cap("Apps to watch")
+                            Cap("Apps to watch", color = L.text)
                             if (suggested.isEmpty()) Text("No payment apps detected yet. You can add some later in Settings.", color = L.muted, fontSize = 13.sp)
                             suggested.forEach { (label, pkg) ->
                                 Row(verticalAlignment = Alignment.CenterVertically) {

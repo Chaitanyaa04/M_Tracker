@@ -9,13 +9,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 /** Broader defaults, most common first: specific details belong in a tag or custom head, not more overlapping heads. */
 val DEFAULT_EXPENSE_CATEGORIES = listOf(
-    "Food & Dining", "Groceries", "Local transport", "Trips & travel",
-    "Bills & utilities", "Home & rent", "Shopping", "Personal care",
+    "Food & drinks", "Groceries", "Transport", "Travel",
+    "Utilities", "Rent & household", "Shopping", "Personal care",
     "Health", "Entertainment", "Subscriptions", "Education",
-    "Gifts & Donations", "Family & kids", "Pets", "Investments", "Other"
+    "Gifts & charity", "Family & kids", "Pets", "Investments", "Other"
 )
 val DEFAULT_INCOME_CATEGORIES = listOf(
-    "Salary", "Stipend", "Pocket Money", "Freelance", "Refunds", "Cashback", "Interest", "Dividends", "Rent Received", "Gifts", "Other"
+    "Salary", "Stipend", "Pocket money", "Freelance", "Refunds", "Cashback", "Interest", "Dividends", "Rent received", "Gifts", "Other"
 )
 
 /** Frozen old list: historical migrations must keep behaving as they did when shipped. */
@@ -29,30 +29,47 @@ private val LEGACY_EXPENSE_CATEGORIES = listOf(
     "Investments", "Taxes & Fees", "Bank Charges", "Other"
 )
 
+/** Frozen income list: old migrations must seed exactly the names they shipped with. */
+private val LEGACY_INCOME_CATEGORIES = listOf(
+    "Salary", "Stipend", "Pocket Money", "Freelance", "Refunds", "Cashback", "Interest", "Dividends", "Rent Received", "Gifts", "Other"
+)
+
 /** Used in v1->2, before the icon column exists. */
-private fun seedCategories(db: SupportSQLiteDatabase, expense: List<String> = DEFAULT_EXPENSE_CATEGORIES) {
+private fun seedCategories(
+    db: SupportSQLiteDatabase,
+    expense: List<String> = DEFAULT_EXPENSE_CATEGORIES,
+    income: List<String> = DEFAULT_INCOME_CATEGORIES
+) {
     expense.forEach { db.execSQL("INSERT OR IGNORE INTO categories(name,kind) VALUES(?, 'EXPENSE')", arrayOf<Any>(it)) }
-    DEFAULT_INCOME_CATEGORIES.forEach { db.execSQL("INSERT OR IGNORE INTO categories(name,kind) VALUES(?, 'INCOME')", arrayOf<Any>(it)) }
+    income.forEach { db.execSQL("INSERT OR IGNORE INTO categories(name,kind) VALUES(?, 'INCOME')", arrayOf<Any>(it)) }
 }
 
 /** Used from v6 onward: adds heads and fills icons only where the user has not chosen one. */
-private fun seedCategoriesWithIcons(db: SupportSQLiteDatabase, expense: List<String> = DEFAULT_EXPENSE_CATEGORIES) {
+private fun seedCategoriesWithIcons(
+    db: SupportSQLiteDatabase,
+    expense: List<String> = DEFAULT_EXPENSE_CATEGORIES,
+    income: List<String> = DEFAULT_INCOME_CATEGORIES
+) {
     expense.forEach { name ->
         db.execSQL("INSERT OR IGNORE INTO categories(name,kind,icon) VALUES(?, 'EXPENSE', ?)", arrayOf<Any>(name, defaultHeadIcon(name, "EXPENSE")))
         db.execSQL("UPDATE categories SET icon=? WHERE name=? AND kind='EXPENSE' AND icon=''", arrayOf<Any>(defaultHeadIcon(name, "EXPENSE"), name))
     }
-    DEFAULT_INCOME_CATEGORIES.forEach { name ->
+    income.forEach { name ->
         db.execSQL("INSERT OR IGNORE INTO categories(name,kind,icon) VALUES(?, 'INCOME', ?)", arrayOf<Any>(name, defaultHeadIcon(name, "INCOME")))
         db.execSQL("UPDATE categories SET icon=? WHERE name=? AND kind='INCOME' AND icon=''", arrayOf<Any>(defaultHeadIcon(name, "INCOME"), name))
     }
 }
 
 /** Known heads get their familiar order; custom heads keep the row order already assigned. */
-private fun assignHeadOrder(db: SupportSQLiteDatabase, expense: List<String> = DEFAULT_EXPENSE_CATEGORIES) {
+private fun assignHeadOrder(
+    db: SupportSQLiteDatabase,
+    expense: List<String> = DEFAULT_EXPENSE_CATEGORIES,
+    income: List<String> = DEFAULT_INCOME_CATEGORIES
+) {
     expense.forEachIndexed { i, name ->
         db.execSQL("UPDATE categories SET sortOrder=? WHERE name=? AND kind='EXPENSE'", arrayOf<Any>(i, name))
     }
-    DEFAULT_INCOME_CATEGORIES.forEachIndexed { i, name ->
+    income.forEachIndexed { i, name ->
         db.execSQL("UPDATE categories SET sortOrder=? WHERE name=? AND kind='INCOME'", arrayOf<Any>(i, name))
     }
 }
@@ -63,7 +80,7 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
         db.execSQL("CREATE TABLE IF NOT EXISTS `recurring` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `type` TEXT NOT NULL, `amount` REAL NOT NULL, `merchant` TEXT NOT NULL, `note` TEXT NOT NULL, `category` TEXT NOT NULL, `accountId` INTEGER NOT NULL, `toAccountId` INTEGER, `tag` TEXT NOT NULL, `excludeFromBudget` INTEGER NOT NULL, `freq` TEXT NOT NULL, `nextDue` INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `categories` (`name` TEXT NOT NULL, `kind` TEXT NOT NULL, PRIMARY KEY(`name`, `kind`))")
         db.execSQL("CREATE TABLE IF NOT EXISTS `daymarks` (`date` INTEGER NOT NULL, PRIMARY KEY(`date`))")
-        seedCategories(db, LEGACY_EXPENSE_CATEGORIES)
+        seedCategories(db, LEGACY_EXPENSE_CATEGORIES, LEGACY_INCOME_CATEGORIES)
         db.execSQL("INSERT OR IGNORE INTO categories(name,kind) SELECT DISTINCT category,'EXPENSE' FROM transactions WHERE type='EXPENSE'")
         db.execSQL("INSERT OR IGNORE INTO categories(name,kind) SELECT DISTINCT category,'INCOME' FROM transactions WHERE type='INCOME'")
     }
@@ -96,7 +113,7 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
         db.execSQL("ALTER TABLE persons ADD COLUMN relation TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE persons ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
         db.execSQL("ALTER TABLE persons ADD COLUMN note TEXT NOT NULL DEFAULT ''")
-        seedCategories(db, LEGACY_EXPENSE_CATEGORIES)
+        seedCategories(db, LEGACY_EXPENSE_CATEGORIES, LEGACY_INCOME_CATEGORIES)
     }
 }
 
@@ -112,7 +129,7 @@ val MIGRATION_5_6 = object : Migration(5, 6) {
         db.execSQL("UPDATE accounts SET type='BANK' WHERE type='ASSET'")
         db.execSQL("CREATE TABLE IF NOT EXISTS `deleted_txns` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `type` TEXT NOT NULL, `amount` REAL NOT NULL, `merchant` TEXT NOT NULL, `note` TEXT NOT NULL, `date` INTEGER NOT NULL, `category` TEXT NOT NULL, `accountId` INTEGER NOT NULL, `toAccountId` INTEGER, `tag` TEXT NOT NULL, `excludeFromBudget` INTEGER NOT NULL, `createdAt` INTEGER NOT NULL, `personId` INTEGER NOT NULL, `owed` REAL NOT NULL, `routeFrom` TEXT NOT NULL, `routeTo` TEXT NOT NULL, `items` TEXT NOT NULL, `deletedAt` INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE IF NOT EXISTS `change_history` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `entity` TEXT NOT NULL, `entityId` INTEGER NOT NULL, `action` TEXT NOT NULL, `payload` TEXT NOT NULL, `changedAt` INTEGER NOT NULL)")
-        seedCategoriesWithIcons(db, LEGACY_EXPENSE_CATEGORIES)
+        seedCategoriesWithIcons(db, LEGACY_EXPENSE_CATEGORIES, LEGACY_INCOME_CATEGORIES)
     }
 }
 
@@ -143,7 +160,7 @@ val MIGRATION_8_9 = object : Migration(8, 9) {
         db.execSQL("ALTER TABLE categories ADD COLUMN sortOrder INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE categories ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
         db.execSQL("UPDATE categories SET sortOrder = rowid")
-        assignHeadOrder(db, LEGACY_EXPENSE_CATEGORIES)
+        assignHeadOrder(db, LEGACY_EXPENSE_CATEGORIES, LEGACY_INCOME_CATEGORIES)
     }
 }
 

@@ -15,13 +15,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreHoriz
+import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -98,6 +97,7 @@ fun Sparkline(v: List<Double>, modifier: Modifier, color: Color) {
 @Composable
 fun AccountCard(a: Account, balance: Double, series: List<Double>, hide: Boolean, parens: Boolean = false, onEdit: (() -> Unit)? = null) {
     val base = cardColor(a.color)
+    // Card gradients are saturated, so their foreground token stays white in every theme.
     val white = Color.White
     Box(
         Modifier.fillMaxWidth().height(184.dp).clip(RoundedCornerShape(22.dp))
@@ -136,7 +136,7 @@ private fun AddCard(onClick: () -> Unit) {
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("+", color = L.text, fontSize = 36.sp, fontWeight = FontWeight.Light)
-            Cap("Add account")
+            Cap("Add account", color = L.text)
         }
     }
 }
@@ -158,7 +158,6 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, modifier: Modifier = M
     var adding by remember { mutableStateOf(false) }
     var deleteCandidate by remember { mutableStateOf<Account?>(null) }
     var selectedId by remember { mutableLongStateOf(-1L) }
-    var menuOpen by remember { mutableStateOf(false) }
     val pager = rememberPagerState { accs.size + 1 }
     // Track the account, not its page number, so archiving one card cannot silently
     // make Edit / Recent point at a different account.
@@ -189,14 +188,8 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, modifier: Modifier = M
                             if (hide) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Toggle balances", tint = L.text,
                             modifier = Modifier.size(20.dp).clickable { vm.prefs.setHide(!hide) }
                         )
-                        Box {
-                            Icon(Icons.Rounded.MoreHoriz, "More account actions", tint = L.text,
-                                modifier = Modifier.size(20.dp).clickable { menuOpen = true })
-                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                DropdownMenuItem(text = { Text("Transfer", color = L.text) }, onClick = { menuOpen = false; onTransfer() })
-                                DropdownMenuItem(text = { Text("+ Account", color = L.text) }, onClick = { menuOpen = false; adding = true })
-                            }
-                        }
+                        Icon(Icons.Rounded.SwapHoriz, "Transfer money", tint = L.text,
+                            modifier = Modifier.size(20.dp).clickable(onClick = onTransfer))
                     }
                 }
                 Spacer(Modifier.height(6.dp))
@@ -225,22 +218,31 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, modifier: Modifier = M
         }
         if (cur != null) {
             val mine = txns.filter { it.accountId == cur.id || it.toAccountId == cur.id }.take(15)
-            item(key = "rh") { Cap("Recent · ${cur.name}", Modifier.padding(24.dp, 20.dp, 24.dp, 6.dp)) }
+            item(key = "rh") { Cap("Recent · ${cur.name}", Modifier.padding(24.dp, 20.dp, 24.dp, 6.dp), color = L.text) }
             if (mine.isEmpty()) item(key = "re") { Text("No activity yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 8.dp)) }
             items(mine, key = { "a${cur.id}-${it.id}" }) { t ->
                 val d = delta(t, cur.id)
+                val canOpen = !t.type.startsWith("PERSON")
                 Column {
-                    Row(Modifier.fillMaxWidth().padding(24.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(24.dp, 11.dp)
+                            .then(if (canOpen) Modifier.clickable { vm.edit(t) } else Modifier),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         if (t.type == "TRANSFER") HeadTile("Transfer", 38.dp, stored = "swap") else HeadTile(t.category, 38.dp)
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(if (t.type == "TRANSFER") "Transfer" else t.note.ifBlank { t.merchant }.ifBlank { t.category }, color = L.text, fontSize = 15.sp, maxLines = 1)
                             Text(
-                                dayLabel(t.date) + if (t.type == "TRANSFER") " · ${names[t.accountId] ?: "?"} → ${t.toAccountId?.let { names[it] } ?: "?"}" else " · ${t.category}",
+                                dayHeading(t.date) + if (t.type == "TRANSFER") " · ${names[t.accountId] ?: "?"} → ${t.toAccountId?.let { names[it] } ?: "?"}" else " · ${t.category}",
                                 color = L.muted, fontSize = 12.sp, maxLines = 1
                             )
                         }
                         Num((if (d >= 0) "+" else "−") + inr(d), size = 15.sp, color = if (d >= 0) L.green else L.text)
+                        if (canOpen) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(Icons.Rounded.ChevronRight, "Open transaction", tint = L.muted, modifier = Modifier.size(16.dp))
+                        }
                     }
                     Hairline(Modifier.padding(start = 76.dp))
                 }
@@ -267,7 +269,7 @@ fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismis
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = L.surface,
         title = { Cap("Delete ${account.name}?", color = L.text) },
-        text = { Text("Its ordinary transactions are moved to the Recycle Bin, so they can be restored later. Settlement records stay in your history so group and trip debts keep their money trail. The account itself is archived and hidden from pickers. Repeating entries and pending prompts for this account will be removed.", color = L.muted, fontSize = 13.sp) },
+        text = { Text("Its ordinary transactions are moved to the Recycle Bin, so they can be restored later. Settlement records stay in your history so group and event debts keep their money trail. The account itself is archived and hidden from pickers. Repeating entries and pending prompts for this account will be removed.", color = L.muted, fontSize = 13.sp) },
         confirmButton = { TextButton(onConfirm) { Text("Delete", color = L.red) } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
     )
@@ -298,7 +300,7 @@ fun AccountDialog(account: Account?, onDismiss: () -> Unit, onSave: (Account) ->
                 Field(openLabel, openingText, { openingText = it }, kb = KeyboardType.Decimal)
                 SwitchRow("Use as default account", isDefault) { isDefault = it }
                 SwitchRow("Archive (hide from pickers)", archived) { archived = it }
-                Cap("Card colour")
+                Cap("Card colour", color = L.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
                     CARD_COLORS.forEachIndexed { i, c ->
                         Box(
@@ -340,7 +342,7 @@ fun AccountsScreen(vm: MainViewModel, onTransfer: () -> Unit, modifier: Modifier
         ) {
             Chip("Wallet", view == 0) { view = 0 }
             Chip("Splits", view == 1) { view = 1 }
-            Chip("Trips", view == 2) { view = 2 }
+            Chip("Events", view == 2) { view = 2 }
         }
         when (view) {
             0 -> WalletView(vm, onTransfer, Modifier.weight(1f))

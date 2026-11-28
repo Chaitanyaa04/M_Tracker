@@ -40,6 +40,9 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val people by vm.persons.collectAsState()
     val allAccs by vm.accounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
+    val debtsByTrip = remember(debts) { debts.groupBy { it.tripId } }
+    val membersByTrip = remember(members) { members.groupBy { it.tripId } }
+    val txnsByTrip = remember(txns) { txns.groupBy { it.tripId } }
     val hide by vm.prefs.hideBalances.collectAsState()
 
     var openId by rememberSaveable { mutableLongStateOf(0L) }
@@ -55,7 +58,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
 
     fun m(s: String) = if (hide) "••••" else s
     fun balance(tripId: Long): Pair<Double, Double> {
-        val open = debts.filter { it.tripId == tripId && !it.settled }
+        val open = debtsByTrip[tripId].orEmpty().filter { !it.settled }
         return open.filter { it.toPersonId == 0L }.sumOf { it.amount } to open.filter { it.fromPersonId == 0L }.sumOf { it.amount }
     }
     @Composable
@@ -70,9 +73,9 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
     }
     // Split rows are already counted in Trip.spent; ordinary linked expenses are not.
     fun spentOn(t: Trip): Double {
-        val extra = txns.filter {
-            it.tripId == t.id && it.type == "EXPENSE" && it.accountId != 0L &&
-                it.tag != "trip" && !it.note.startsWith("Trip · ")
+        val extra = txnsByTrip[t.id].orEmpty().filter {
+            it.type == "EXPENSE" && it.accountId != 0L &&
+                it.tag != "trip" && !it.note.startsWith("Trip · ") && !it.note.startsWith("Event · ")
         }.sumOf { it.amount }
         return round2(t.spent + extra)
     }
@@ -97,18 +100,18 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    MonoButton("+ New trip", { editorId = 0L }, Modifier.weight(1f))
+                    MonoButton("+ New event", { editorId = 0L }, Modifier.weight(1f))
                     Chip("Archived", showArchived) { showArchived = !showArchived }
                 }
             }
             if (active.isEmpty()) item {
-                CapInfo("Trips", "Everyone’s expenses and who owes whom in one place, even if they don’t use this phone.",
+                CapInfo("Events", "Shared expenses and who owes whom in one place, even if they don’t use this phone.",
                     Modifier.padding(8.dp, 4.dp), color = L.text)
             }
             items(active, key = { it.id }) { t ->
                 val (line, tone) = yourLine(t.id)
-                val memberCount = members.count { it.tripId == t.id }
-                val openCount = debts.count { it.tripId == t.id && !it.settled }
+                val memberCount = membersByTrip[t.id].orEmpty().size
+                val openCount = debtsByTrip[t.id].orEmpty().count { !it.settled }
                 val spent = spentOn(t)
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
@@ -129,18 +132,18 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                         }
                         Spacer(Modifier.height(6.dp))
                     }
-                    Text("${if (t.budget > 0) "Spent ${m(inr(spent))} of ${m(inr(t.budget))} · " else "Spent ${m(inr(spent))} · "}$memberCount people · $openCount open",
-                        color = L.muted, fontSize = 11.sp, maxLines = 1)
+                    Num("${if (t.budget > 0) "Spent ${m(inr(spent))} of ${m(inr(t.budget))} · " else "Spent ${m(inr(spent))} · "}$memberCount people · $openCount open",
+                        size = 12.sp, color = L.muted)
                 }
             }
             if (showArchived && archived.isNotEmpty()) item {
                 Column {
-                    Cap("Archived", Modifier.padding(8.dp, 6.dp))
+                    Cap("Archived", Modifier.padding(8.dp, 6.dp), color = L.text)
                     archived.forEach { t ->
                         Row(Modifier.fillMaxWidth().padding(8.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(t.name, color = L.text, fontSize = 14.sp, maxLines = 1)
-                                Text(tripDate(t.startDate, t.endDate), color = L.muted, fontSize = 11.sp)
+                                Text(t.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                                Text(tripDate(t.startDate, t.endDate), color = L.muted, fontSize = 12.sp)
                             }
                             TextButton({ vm.setTripArchived(t.id, false) }) { Text("Restore", fontSize = 12.sp) }
                             TextButton({ deleteId = t.id }) { Text("Delete", color = L.red, fontSize = 12.sp) }
@@ -151,16 +154,18 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
     } else {
         val t = openTrip
-        val tripMemberIds = remember(members, t.id) { members.filter { it.tripId == t.id }.map { it.personId } }
-        val debtsHere = debts.filter { it.tripId == t.id }.sortedWith(compareBy({ it.settled }, { it.id }))
-        val txnsHere = txns.filter { it.tripId == t.id }.sortedByDescending { it.date }
+        val tripMemberIds = remember(membersByTrip, t.id) { membersByTrip[t.id].orEmpty().map { it.personId } }
+        val debtsHere = remember(debtsByTrip, t.id) {
+            debtsByTrip[t.id].orEmpty().sortedWith(compareBy({ it.settled }, { it.id }))
+        }
+        val txnsHere = remember(txnsByTrip, t.id) { txnsByTrip[t.id].orEmpty().sortedByDescending { it.date } }
         val spent = spentOn(t)
         val (line, tone) = yourLine(t.id)
         LazyColumn(modifier = modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 110.dp)) {
             item {
                 Column(Modifier.padding(8.dp, 0.dp, 8.dp, 8.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Cap("‹  All trips", Modifier.clickable { openId = 0 }.padding(vertical = 8.dp), color = L.text)
+                        Cap("‹  All events", Modifier.clickable { openId = 0 }.padding(vertical = 8.dp), color = L.text)
                         Cap("Edit", Modifier.clickable { editorId = t.id; editorError = "" }.padding(8.dp), color = L.text)
                     }
                     Spacer(Modifier.height(6.dp))
@@ -174,7 +179,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Avatar(tripWho(people, id), people.firstOrNull { it.id == id }?.photoUri ?: "", 38)
                                 Spacer(Modifier.height(4.dp))
-                                Text(tripWho(people, id), color = L.muted, fontSize = 10.sp, maxLines = 1)
+                                Text(tripWho(people, id), color = L.muted, fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
@@ -186,7 +191,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     }
                     Spacer(Modifier.height(6.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Spent ${m(inr(spent))}${if (t.budget > 0) " / ${m(inr(t.budget))}" else ""}", color = L.muted, fontSize = 12.sp)
+                        Num("Spent ${m(inr(spent))}${if (t.budget > 0) " / ${m(inr(t.budget))}" else ""}", size = 12.sp, color = L.muted)
                         Num(m(line), size = 12.sp, color = tone)
                     }
                     Spacer(Modifier.height(14.dp))
@@ -196,7 +201,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            item { Cap("Who owes whom", Modifier.padding(24.dp, 8.dp, 24.dp, 4.dp)) }
+            item { Cap("Who owes whom", Modifier.padding(24.dp, 8.dp, 24.dp, 4.dp), color = L.text) }
             if (debtsHere.isEmpty()) item {
                 Text("No debts yet. Use “Split here” to add what someone paid for the group.",
                     color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp))
@@ -206,9 +211,9 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                         Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("${tripWho(people, d.fromPersonId)}  →  ${tripWho(people, d.toPersonId)}",
-                                    color = if (d.settled) L.muted else L.text, fontSize = 14.sp, maxLines = 1)
+                                    color = if (d.settled) L.muted else L.text, fontSize = 15.sp, maxLines = 1)
                                 val sub = listOfNotNull(d.note.takeIf { it.isNotBlank() }, if (d.settled) "settled" else "open").joinToString(" · ")
-                                Text(sub, color = if (d.settled) L.muted else L.accent, fontSize = 11.sp, maxLines = 1)
+                                Text(sub, color = if (d.settled) L.muted else L.accent, fontSize = 12.sp, maxLines = 1)
                             }
                             Num(m(inr(d.amount)), size = 14.sp, color = if (d.settled) L.muted else L.text)
                             if (!d.settled) TextButton({ settleTarget = d; settleError = "" }) { Text("Settle", fontSize = 12.sp) }
@@ -217,7 +222,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     }
                 }
             }
-            item { Cap("Expenses on this trip", Modifier.padding(24.dp, 12.dp, 24.dp, 4.dp)) }
+            item { Cap("Expenses on this event", Modifier.padding(24.dp, 12.dp, 24.dp, 4.dp), color = L.text) }
             if (txnsHere.isEmpty()) item {
                 Text("Nothing linked yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp))
             } else items(txnsHere, key = { it.id }) { x ->
@@ -227,16 +232,16 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     HeadTile(x.category, 38.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(x.note.ifBlank { x.merchant }.ifBlank { x.category }, color = L.text, fontSize = 14.sp, maxLines = 1)
+                        Text(x.note.ifBlank { x.merchant }.ifBlank { x.category }, color = L.text, fontSize = 15.sp, maxLines = 1)
                         val sub = listOfNotNull(dayLabel(x.date), x.personId.takeIf { it != 0L }?.let { tripWho(people, it) }).joinToString(" · ")
-                        Text(sub, color = L.muted, fontSize = 11.sp, maxLines = 1)
+                        Text(sub, color = L.muted, fontSize = 12.sp, maxLines = 1)
                     }
                     Num(m(inr(x.amount)), size = 14.sp, color = L.text)
                 }
             }
             item {
                 Box(Modifier.padding(24.dp, 16.dp)) {
-                    Cap("Archive trip", Modifier.clickable { archiveId = t.id }.padding(8.dp), color = L.red)
+                    Cap("Archive event", Modifier.clickable { archiveId = t.id }.padding(8.dp), color = L.red)
                 }
             }
         }
@@ -273,13 +278,13 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
             title = { Cap("Settle debt", color = L.text) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("${tripWho(people, d.fromPersonId)} pays ${tripWho(people, d.toPersonId)} ${inr(d.amount)}.",
-                        color = L.text, fontSize = 14.sp)
+                    Num("${tripWho(people, d.fromPersonId)} pays ${tripWho(people, d.toPersonId)} ${inr(d.amount)}.",
+                        size = 14.sp, color = L.text)
                     if (needsAccount) {
                         Picker("Account", accs.firstOrNull { it.id == acc }?.name ?: "Select", accs.map { it.name to it.id }, { acc = it })
                         Text("Money moves through your account, so your own balance changes too.", color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
                     } else {
-                        Text("They settle it between themselves. Only the trip record changes, not your balance.",
+                        Text("They settle it between themselves. Only the event record changes, not your balance.",
                             color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                     Field("Note (optional)", note, { note = it })
@@ -299,8 +304,8 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
     if (archiveId != 0L) {
         AlertDialog(
             onDismissRequest = { archiveId = 0L }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap("Archive this trip?", color = L.text) },
-            text = { Text("The trip is hidden from the list but its expenses, people and debts stay. You can restore it from Archived.",
+            title = { Cap("Archive this event?", color = L.text) },
+            text = { Text("The event is hidden from the list but its expenses, people and debts stay. You can restore it from Archived.",
                 color = L.muted, fontSize = 13.sp, lineHeight = 18.sp) },
             confirmButton = {
                 TextButton({ vm.setTripArchived(archiveId, true); openId = 0L; archiveId = 0L }) { Text("Archive") }
@@ -313,7 +318,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
         AlertDialog(
             onDismissRequest = { deleteId = 0L }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
             title = { Cap("Delete permanently?", color = L.text) },
-            text = { Text("The trip, its people and its debts are erased. Expenses in your ledger stay, but lose their trip link. This cannot be undone.",
+            text = { Text("The event, its people and its debts are erased. Expenses in your ledger stay, but lose their event link. This cannot be undone.",
                 color = L.muted, fontSize = 13.sp, lineHeight = 18.sp) },
             confirmButton = {
                 TextButton({ vm.deleteTrip(deleteId); deleteId = 0L }) { Text("Delete", color = L.red) }
@@ -377,11 +382,11 @@ private fun TripDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap(if (existing == null) "New trip" else "Edit trip", color = L.text) },
+        title = { Cap(if (existing == null) "New event" else "Edit event", color = L.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
-                Field("Trip name", name, { name = it.take(60) })
+                Field("Event name", name, { name = it.take(60) })
                 Field("Place (optional)", place, { place = it.take(60) })
                 Column(Modifier.clickable { showStart = true }) {
                     Cap("Starts")
@@ -410,7 +415,7 @@ private fun TripDialog(
                                 ) {
                                     Avatar(p.name, p.photoUri, 38, selected = p.id in selected)
                                     Spacer(Modifier.height(6.dp))
-                                    Text(p.name, color = L.text, fontSize = 11.sp, maxLines = 1)
+                                    Text(p.name, color = L.text, fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                         }
@@ -471,7 +476,7 @@ private fun TripExpenseDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap("Split on trip", color = L.text) },
+        title = { Cap("Split on event", color = L.text) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
@@ -489,7 +494,7 @@ private fun TripExpenseDialog(
                     }
                 )
                 CapInfo("Who shares", "Everyone’s share becomes a debt to the payer. Only debts involving you appear on person pages.", color = L.text)
-                if (memberIds.isEmpty()) Text("Add people to the trip first.", color = L.muted, fontSize = 13.sp)
+                if (memberIds.isEmpty()) Text("Add people to the event first.", color = L.muted, fontSize = 13.sp)
                 else {
                     val ids = listOf(0L) + memberIds.filter { it != 0L }
                     ids.chunked(4).forEach { row ->
@@ -503,7 +508,7 @@ private fun TripExpenseDialog(
                                 ) {
                                     Avatar(tripWho(people, id), people.firstOrNull { it.id == id }?.photoUri ?: "", 38, selected = id in shares)
                                     Spacer(Modifier.height(6.dp))
-                                    Text(tripWho(people, id), color = L.text, fontSize = 11.sp, maxLines = 1)
+                                    Text(tripWho(people, id), color = L.text, fontSize = 12.sp, maxLines = 1)
                                 }
                             }
                         }

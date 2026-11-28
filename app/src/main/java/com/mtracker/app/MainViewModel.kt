@@ -18,6 +18,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.Locale
+import java.util.UUID
 
 const val OVERALL = "__overall__"
 /** Daily caps live in the same table, with this prefix. */
@@ -54,8 +55,10 @@ data class Draft(
     val routeTo: String = "",
     val items: String = "",
     val personId: Long = 0,
-    val split: String = "TAG",
-    val share: String = "",
+    val owed: Double = 0.0,
+    val splitGroupId: Long = 0,
+    val splitShares: Map<Long, Double> = emptyMap(),
+    val splitRows: List<Txn> = emptyList(),
     val tripId: Long = 0,
     val createdAt: Long = 0,
     val original: Txn? = null
@@ -109,7 +112,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** One-tap repeats: newest distinct merchant+amount combos. */
     val recents = txns.map { l ->
-        l.filter { (it.type == "EXPENSE" || it.type == "INCOME") && (it.merchant.isNotBlank() || it.note.isNotBlank()) }
+        // A split row's amount is only one share, so it must never become a one-tap "recent" draft.
+        l.filter { (it.type == "EXPENSE" || it.type == "INCOME") && splitGroupId(it.items) == 0L &&
+                (it.merchant.isNotBlank() || it.note.isNotBlank()) }
             .distinctBy { it.type + it.note.lowercase() + it.merchant.lowercase() + it.amount }.take(12)
     }.eager(emptyList())
 
@@ -136,6 +141,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val draft = MutableStateFlow<Draft?>(null)
     /** First step of a new entry: choose a head before the full form opens. */
     val headFirst = MutableStateFlow<Draft?>(null)
+    /** Changes on every new entry so Composable remember state cannot leak into the next draft. */
+    val entryGeneration = MutableStateFlow(0L)
     val locked = MutableStateFlow(false)
     val settingsTarget = MutableStateFlow<String?>(null)
 
@@ -159,13 +166,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun firstAcc() = accounts.value.firstOrNull { it.isDefault && !it.archived }?.id
         ?: accounts.value.firstOrNull { !it.archived }?.id ?: 0L
 
+    /** Split ids must be random and checked: a wall-clock id can collide after a clock change. */
+    private fun freshSplitGroupId(): Long {
+        val used = (txns.value.map { splitGroupId(it.items) } +
+            deletedTxns.value.map { splitGroupId(it.items) }).toSet()
+        var id: Long
+        do { id = UUID.randomUUID().mostSignificantBits } while (id == 0L || id in used)
+        return id
+    }
+
     private fun draftFor(type: String, accountId: Long, tripId: Long, pendingId: Long) = Draft(
         type = type, accountId = if (accountId != 0L) accountId else firstAcc(),
-        tripId = tripId, pendingId = pendingId
+        tripId = tripId, pendingId = pendingId, splitGroupId = freshSplitGroupId()
     )
 
     /** Only one entry surface is ever open: the head tray or the full form. */
     private fun openEntry(base: Draft, headStep: Boolean) {
+        entryGeneration.value += 1
         headFirst.value = null
         draft.value = null
         if (headStep) headFirst.value = base else draft.value = base
@@ -177,6 +194,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun pickHead(name: String, kind: String) {
         val base = headFirst.value ?: return
+        entryGeneration.value += 1
         headFirst.value = null
         draft.value = base.copy(type = kind, category = name)
     }
@@ -184,13 +202,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelHeadFirst() { headFirst.value = null }
 
     fun edit(t: Txn) {
+        // Settlement rows are audit history; the sheet cannot faithfully re-save them.
+        if (PeopleMath.isSettlement(t)) return
+        entryGeneration.value += 1
         headFirst.value = null
+        val info = parseSplit(t.items)
+        val gid = info?.groupId ?: 0L
+        val rows = if (gid != 0L) txns.value.filter { splitGroupId(it.items) == gid } else emptyList()
         draft.value = Draft(
-            id = t.id, type = t.type, amount = fmtAmt(t.amount), merchant = t.merchant, note = t.note, date = t.date,
+            id = t.id, type = t.type, amount = rows.sumOf { it.amount }.let { if (it > 0) fmtAmt(it) else fmtAmt(t.amount) },
+            merchant = t.merchant, note = t.note, date = t.date,
             category = t.category, accountId = t.accountId, toAccountId = t.toAccountId ?: 0, tag = t.tag, exclude = t.excludeFromBudget,
-            routeFrom = t.routeFrom, routeTo = t.routeTo, items = t.items, personId = t.personId,
-            split = if (t.personId == 0L || t.owed == 0.0) "TAG" else if (t.owed >= t.amount - 0.005) "FULL" else "SPLIT",
-            share = if (t.owed > 0) fmtAmt(t.owed) else "",
+            routeFrom = t.routeFrom, routeTo = t.routeTo, items = t.items, personId = t.personId, owed = t.owed,
+            // A new internal group id keeps edited rows distinct from their old Recycle Bin copies.
+            splitGroupId = freshSplitGroupId(),
+            splitShares = info?.shares ?: emptyMap(), splitRows = rows,
             tripId = t.tripId, createdAt = t.createdAt, original = t
         )
     }
@@ -213,8 +239,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         draft.value = null
     }
 
-    fun delete(t: Txn) = viewModelScope.launch { repo.delete(t) }
+    /** Saves every row of a custom split together, replacing the old rows when editing. */
+    fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long) = viewModelScope.launch {
+        repo.saveRows(rows, removeIds, repeat, pendingId)
+        if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingId.toInt())
+        draft.value = null
+    }
+
+    /** Deletes a whole split as one action and hands back every row so Undo can restore them all. */
+    fun delete(
+        t: Txn, onDeleted: (List<Txn>) -> Unit, onError: (String) -> Unit = {}
+    ) {
+        if (PeopleMath.isSettlement(t)) return
+        viewModelScope.launch {
+            runCatching { repo.deleteGroup(t) }
+                .onSuccess(onDeleted)
+                .onFailure { onError("Couldn't delete this entry. Nothing was changed.") }
+        }
+    }
     fun restore(t: Txn) = viewModelScope.launch { repo.restore(t) }
+    fun restoreRows(rows: List<Txn>) = viewModelScope.launch { repo.restoreRows(rows) }
     fun restoreDeleted(item: DeletedTxn) = viewModelScope.launch { repo.restoreDeleted(item) }
     fun deleteDeletedForever(id: Long) = viewModelScope.launch { repo.deleteDeletedForever(id) }
     fun restoreDefaultHeads() = viewModelScope.launch {
@@ -381,7 +425,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     ) = viewModelScope.launch {
         runCatching { repo.saveTrip(id, name, place, startDate, endDate, budget, note, members) }
             .onSuccess(done)
-            .onFailure { fail(it.message ?: "Could not save the trip.") }
+            .onFailure { fail(it.message ?: "Could not save the event.") }
     }
 
     fun setTripArchived(id: Long, archived: Boolean) = viewModelScope.launch { repo.setTripArchived(id, archived) }

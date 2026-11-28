@@ -81,7 +81,10 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun BudgetRow(title: String, spent: Double, cap: Double?, pace: Double, overall: Boolean = false, onClick: () -> Unit) {
+fun BudgetRow(
+    title: String, spent: Double, cap: Double?, pace: Double,
+    overall: Boolean = false, monthDetail: String? = null, onClick: () -> Unit
+) {
     val over = cap != null && spent > cap
     val ahead = cap != null && !over && cap > 0 && spent / cap > pace + 0.1
     Column {
@@ -97,15 +100,15 @@ fun BudgetRow(title: String, spent: Double, cap: Double?, pace: Double, overall:
                 Num(inr(spent) + (if (cap != null) " / " + inr(cap) else ""), size = 13.sp, color = if (over) L.red else L.text)
             }
             Spacer(Modifier.height(10.dp))
-            BoxWithConstraints(Modifier.fillMaxWidth().height(8.dp)) {
-                Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(3.dp).background(L.border)) {
+            BoxWithConstraints(Modifier.fillMaxWidth().height(12.dp)) {
+                Box(Modifier.align(Alignment.CenterStart).fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(L.border)) {
                     if (cap != null && cap > 0) Box(
-                        Modifier.fillMaxWidth(min(1.0, spent / cap).toFloat()).fillMaxHeight()
-                            .background(if (over) L.red else L.text)
+                        Modifier.fillMaxWidth(min(1.0, spent / cap).toFloat()).fillMaxHeight().clip(RoundedCornerShape(6.dp))
+                            .background(if (over) L.red else L.accent)
                     )
                 }
                 if (cap != null) Box(
-                    Modifier.align(Alignment.CenterStart).offset(x = maxWidth * pace.toFloat()).width(2.dp).height(8.dp).background(L.muted)
+                    Modifier.align(Alignment.CenterStart).offset(x = maxWidth * pace.toFloat()).width(2.dp).height(12.dp).background(L.text)
                 )
             }
             Spacer(Modifier.height(8.dp))
@@ -116,6 +119,10 @@ fun BudgetRow(title: String, spent: Double, cap: Double?, pace: Double, overall:
                 else -> inr(cap - spent) + " left · on pace"
             }
             Num(note, size = 12.sp, color = if (over || ahead) L.red else L.muted)
+            if (monthDetail != null) {
+                Spacer(Modifier.height(2.dp))
+                Num(monthDetail, size = 12.sp, color = L.muted)
+            }
         }
         Hairline()
     }
@@ -143,25 +150,39 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     var edit by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     val t0 = today()
+    var showMonth by rememberSaveable { mutableStateOf(false) }
     val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget }
+    val inMonth = counted.filter { it.date >= monthStart() }
+    val beforeToday = inMonth.filter { it.date < t0 }
     val todays = counted.filter { it.date == t0 }
     val byHead = todays.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
+    val byHeadMonth = inMonth.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
+    val beforeByHead = beforeToday.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
     val total = todays.sumOf { it.myAmount }
     val caps = budgets.filter { it.name.startsWith(DAY_PREFIX) }.associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
-    val monthly = budgets.firstOrNull { it.name == OVERALL }?.amount
+    val monthlyCaps = budgets.filter { !it.name.startsWith(DAY_PREFIX) }.associate { it.name to it.amount }
     val now = LocalDate.now()
     val daysLeft = now.lengthOfMonth() - now.dayOfMonth + 1
-    val spentBefore = counted.filter { it.date >= monthStart() && it.date < t0 }.sumOf { it.myAmount }
-    val auto = monthly?.let { maxOf(0.0, it - spentBefore) / daysLeft }
-    val limit = caps[OVERALL] ?: auto
+    fun autoFor(key: String): Double? = monthlyCaps[key]?.let { cap ->
+        // Use spending before today so the daily allowance stays steady while you enter today's entries.
+        val spent = if (key == OVERALL) beforeToday.sumOf { it.myAmount } else beforeByHead[key] ?: 0.0
+        maxOf(0.0, cap - spent) / daysLeft
+    }
+    val limit = caps[OVERALL] ?: autoFor(OVERALL)
     val pace = java.time.LocalTime.now().toSecondOfDay() / 86400.0
-    val rows = (byHead.keys + caps.keys.filter { it != OVERALL }).distinct()
-        .sortedWith(compareByDescending<String> { caps.containsKey(it) }.thenByDescending { byHead[it] ?: 0.0 })
+    fun monthDetail(key: String): String? {
+        val cap = monthlyCaps[key] ?: return null
+        if (!showMonth) return null
+        val spent = if (key == OVERALL) inMonth.sumOf { it.myAmount } else byHeadMonth[key] ?: 0.0
+        return "${inr(maxOf(0.0, cap - spent))} left this month · $daysLeft days left"
+    }
+    val rows = (byHead.keys + caps.keys.filter { it != OVERALL } + monthlyCaps.keys.filter { it != OVERALL }).distinct()
+        .sortedWith(compareByDescending<String> { caps.containsKey(it) || monthlyCaps.containsKey(it) }.thenByDescending { byHead[it] ?: 0.0 })
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(24.dp, 12.dp, 24.dp, 16.dp)) {
-                Cap("Spent today")
+                CapInfo("Spent today", "Daily caps are worked out from monthly caps and the days left.", color = L.text)
                 Spacer(Modifier.height(6.dp))
                 Num(inr(total), size = 46.sp, weight = FontWeight.Light)
                 Spacer(Modifier.height(4.dp))
@@ -172,11 +193,24 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                         else -> "Your daily limit is ${inr(limit)}."
                     }, color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
                 )
+                SwitchInfoRow("Show monthly detail", "Show amount left and days left under each cap.", showMonth) { showMonth = it }
             }
             Hairline()
         }
-        item { BudgetRow(if (caps[OVERALL] == null && auto != null) "Daily limit (auto)" else "Daily limit", total, limit, pace, overall = true) { edit = OVERALL } }
-        rows.forEach { h -> item(key = "d$h") { BudgetRow(h, byHead[h] ?: 0.0, caps[h], pace) { edit = h } } }
+        item {
+            BudgetRow(
+                if (caps[OVERALL] == null && autoFor(OVERALL) != null) "Daily limit (auto)" else "Daily limit",
+                total, limit, pace, overall = true, monthDetail = monthDetail(OVERALL)
+            ) { edit = OVERALL }
+        }
+        rows.forEach { h ->
+            item(key = "d$h") {
+                BudgetRow(
+                    h, byHead[h] ?: 0.0, caps[h] ?: autoFor(h), pace,
+                    monthDetail = monthDetail(h)
+                ) { edit = h }
+            }
+        }
         item { Box(Modifier.padding(24.dp)) { MonoButton("+ Daily cap for a head", { picking = true }, filled = false) } }
         item { Spacer(Modifier.height(110.dp)) }
     }

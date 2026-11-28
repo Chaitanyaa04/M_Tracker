@@ -20,7 +20,11 @@ val DEFAULT_HEAD_ICONS: Map<String, String> = mapOf(
     "Subscriptions" to "subs", "Family & kids" to "kids",
     "Salary" to "income", "Stipend" to "income", "Pocket Money" to "income", "Freelance" to "work",
     "Refunds" to "refund", "Cashback" to "reward", "Interest" to "savings", "Dividends" to "reward",
-    "Rent Received" to "home", "Gifts" to "gift"
+    "Rent Received" to "home", "Gifts" to "gift",
+    // Clearer names for fresh installs; the older names above stay mapped for existing history.
+    "Food & drinks" to "food", "Transport" to "car", "Travel" to "flight", "Utilities" to "bolt",
+    "Rent & household" to "home", "Gifts & charity" to "gift", "Pocket money" to "income",
+    "Rent received" to "home"
 )
 
 fun defaultHeadIcon(name: String, kind: String): String =

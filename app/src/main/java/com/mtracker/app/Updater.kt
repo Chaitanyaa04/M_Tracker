@@ -62,15 +62,15 @@ object Updater {
         return parts.size == 2 && parts.none { it == "." || it == ".." || it.endsWith(".") }
     }
 
-    fun repo(c: Context): String {
-        val r = AppPrefs.get(c).updateRepo.value.ifBlank { BuildConfig.GITHUB_REPO }.trim()
-        return if (isValidRepo(r)) r else BuildConfig.GITHUB_REPO.trim()
+    /** Pinned to the repository this build came from; a saved preference can never redirect code updates. */
+    fun repo(): String = BuildConfig.GITHUB_REPO.trim().let { r ->
+        if (isValidRepo(r) && !r.startsWith("YOUR_USER")) r else ""
     }
 
     fun isNewer(tag: String, current: String): Boolean = Version.isNewer(tag, current)
 
     suspend fun fetchLatest(c: Context): UpdateInfo? = withContext(Dispatchers.IO) {
-        val r = repo(c)
+        val r = repo()
         if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext null
         val conn = URL("https://api.github.com/repos/$r/releases/latest").openConnection() as HttpURLConnection
         try {
@@ -102,10 +102,8 @@ object Updater {
 
     private val TRUSTED_HOSTS = setOf(
         "github.com",
-        "codeload.github.com",
         "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com",
-        "raw.githubusercontent.com"
+        "release-assets.githubusercontent.com"
     )
 
     internal fun isTrustedDownloadUrl(u: String): Boolean = runCatching {
@@ -162,9 +160,10 @@ object Updater {
     fun downloadAndInstall(c: Context, info: UpdateInfo) {
         val app = c.applicationContext
         if (!app.packageManager.canRequestPackageInstalls()) {
-            app.startActivity(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            )
+            val opened = app.openSafely(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName))
+            ) { msg -> state.value = UpdState.Error(msg) }
+            if (!opened) return
             state.value = UpdState.Error("Allow “Install unknown apps” for Arthak, then tap Update again.")
             return
         }
@@ -228,8 +227,9 @@ object Updater {
     }
 
     /**
-     * Strict package + certificate pinning: the downloaded APK must have the exact same
-     * packageName and identical SHA-256 signing certificate set as the installed app.
+     * Strict package + certificate pinning plus a version-code floor: the downloaded APK must
+     * have the same package, identical SHA-256 signing certificates and a HIGHER Android
+     * version code than the installed app. A fake release tag can never roll back code.
      * Always fails CLOSED on any read error across all supported Android versions (API 30+).
      */
     private fun signerMatchesInstalled(c: Context, apk: File): Boolean {
@@ -253,6 +253,7 @@ object Updater {
         }.getOrNull() ?: return false
 
         if (archiveInfo.packageName != c.packageName) return false
+        if (archiveInfo.longVersionCode <= currentInfo.longVersionCode) return false
 
         val currentCerts = certDigests(currentInfo) ?: return false
         val newCerts = certDigests(archiveInfo) ?: return false
@@ -282,7 +283,10 @@ class InstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = i.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                confirm?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let { c.startActivity(it) }
+                confirm?.let { prompt ->
+                    runCatching { c.startActivity(prompt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                        .onFailure { Updater.state.value = UpdState.Error("Couldn't open Android's install confirmation.") }
+                }
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.state.value = UpdState.Idle
             else -> Updater.state.value = UpdState.Error(i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Install failed")

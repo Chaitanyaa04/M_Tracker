@@ -3,11 +3,14 @@ package com.mtracker.app
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Process
+import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import android.widget.Toast
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.ByteArrayOutputStream
@@ -30,6 +33,24 @@ object Extras {
     const val TOKEN = "x_token"
     const val ACTION_NO_SPEND = "com.mtracker.app.NO_SPEND"
     const val ACTION_WRONG = "com.mtracker.app.WRONG_CALL"
+}
+
+/** Opens a system settings screen safely; some OEM/stripped ROMs omit these activities. */
+fun Context.openSafely(intent: Intent): Boolean = openSafely(intent) {
+    Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+}
+
+/** Same fallback, with a custom error sink for flows that show their own status text. */
+fun Context.openSafely(intent: Intent, onError: (String) -> Unit): Boolean {
+    val target = if ((intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK) == 0)
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) else intent
+    if (runCatching { startActivity(target) }.isSuccess) return true
+    val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val recovered = runCatching { startActivity(fallback) }.isSuccess
+    onError(if (recovered) "That setting is unavailable here; opened app details instead."
+            else "That setting is unavailable on this device.")
+    return recovered
 }
 
 /** Reads UTF-8 text from an InputStream with a strict byte cap to prevent OOM on oversized files/responses. */

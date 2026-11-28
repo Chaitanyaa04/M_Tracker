@@ -18,7 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -42,28 +42,32 @@ import kotlin.math.abs
 
 @Immutable
 data class LedgerColors(
-    val bg: Color, val surface: Color, val border: Color,
+    val bg: Color, val surface: Color, val raised: Color, val border: Color,
     val text: Color, val muted: Color,
     val accent: Color, val onAccent: Color,
     val green: Color, val red: Color,
     val dark: Boolean = true
 )
 
+/**
+ * OLED keeps a true black background, but cards and dialogs sit on stepped greys with a
+ * visible outline. Pure black on near-black made controls hard to tell apart.
+ */
 val OledColors = LedgerColors(
-    bg = Color(0xFF000000), surface = Color(0xFF0D0D0D), border = Color(0xFF1F1F1F),
-    text = Color(0xFFF5F5F5), muted = Color(0xFF888888),
+    bg = Color(0xFF000000), surface = Color(0xFF141414), raised = Color(0xFF202020), border = Color(0xFF3A3A3A),
+    text = Color(0xFFF7F7F7), muted = Color(0xFF9C9C9C),
     accent = Color(0xFFFFFFFF), onAccent = Color(0xFF000000),
     green = Color(0xFF4ADE80), red = Color(0xFFF87171)
 )
 val PaperColors = LedgerColors(
-    bg = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), border = Color(0xFFE5E5E5),
-    text = Color(0xFF111111), muted = Color(0xFF666666),
+    bg = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), raised = Color(0xFFF2F2F2), border = Color(0xFFDCDCDC),
+    text = Color(0xFF111111), muted = Color(0xFF5F5F5F),
     accent = Color(0xFF000000), onAccent = Color(0xFFFFFFFF),
     green = Color(0xFF2E7D32), red = Color(0xFFB91C1C), dark = false
 )
 val SoftDarkColors = LedgerColors(
-    bg = Color(0xFF111214), surface = Color(0xFF1B1D21), border = Color(0xFF2B2E34),
-    text = Color(0xFFECECEC), muted = Color(0xFF9A9A9A),
+    bg = Color(0xFF111214), surface = Color(0xFF1B1D21), raised = Color(0xFF282C33), border = Color(0xFF42464F),
+    text = Color(0xFFECECEC), muted = Color(0xFFA5A5A5),
     accent = Color(0xFFE8E8E8), onAccent = Color(0xFF111214),
     green = Color(0xFF6EE7A0), red = Color(0xFFF87171)
 )
@@ -85,14 +89,14 @@ fun LedgerTheme(mode: String, content: @Composable () -> Unit) {
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
         surface = c.surface, onSurface = c.text, surfaceVariant = c.surface, onSurfaceVariant = c.muted,
         outline = c.border, surfaceTint = Color.Transparent,
-        surfaceContainerLowest = c.surface, surfaceContainerLow = c.surface, surfaceContainer = c.surface,
-        surfaceContainerHigh = c.surface, surfaceContainerHighest = c.surface
+        surfaceContainerLowest = c.bg, surfaceContainerLow = c.surface, surfaceContainer = c.surface,
+        surfaceContainerHigh = c.raised, surfaceContainerHighest = c.raised
     ) else lightColorScheme(
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
         surface = c.surface, onSurface = c.text, surfaceVariant = c.surface, onSurfaceVariant = c.muted,
         outline = c.border, surfaceTint = Color.Transparent,
-        surfaceContainerLowest = c.surface, surfaceContainerLow = c.surface, surfaceContainer = c.surface,
-        surfaceContainerHigh = c.surface, surfaceContainerHighest = c.surface
+        surfaceContainerLowest = c.bg, surfaceContainerLow = c.surface, surfaceContainer = c.surface,
+        surfaceContainerHigh = c.raised, surfaceContainerHighest = c.raised
     )
     val r = RoundedCornerShape(6.dp)
     CompositionLocalProvider(LocalLedger provides c) {
@@ -129,9 +133,14 @@ fun Num(t: String, modifier: Modifier = Modifier, size: TextUnit = 15.sp, color:
 fun InfoTip(text: String, modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(
-        modifier.size(20.dp).clip(CircleShape).tactile { open = true },
+        modifier.size(22.dp).clip(CircleShape).tactile { open = true },
         contentAlignment = Alignment.Center
-    ) { Icon(Icons.Rounded.Info, contentDescription = "Info", tint = L.muted, modifier = Modifier.size(14.dp)) }
+    ) {
+        Icon(
+            Icons.Outlined.Info, contentDescription = "Info",
+            tint = L.muted.copy(alpha = 0.72f), modifier = Modifier.size(17.dp)
+        )
+    }
     if (open) AlertDialog(
         onDismissRequest = { open = false }, containerColor = L.surface, shape = RoundedCornerShape(14.dp),
         title = { Cap("Info", color = L.text) },
@@ -142,7 +151,7 @@ fun InfoTip(text: String, modifier: Modifier = Modifier) {
 
 /** Heading plus an optional info button, one compact line. */
 @Composable
-fun CapInfo(label: String, info: String?, modifier: Modifier = Modifier, color: Color = L.muted) {
+fun CapInfo(label: String, info: String?, modifier: Modifier = Modifier, color: Color = L.text) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Cap(label, color = color)
         if (info != null) InfoTip(info)

@@ -31,6 +31,7 @@ interface LedgerDao {
     suspend fun allDeletedTxns(): List<DeletedTxn>
 
     @Insert suspend fun insertDeletedTxn(t: DeletedTxn): Long
+    @Update suspend fun updateDeletedTxn(t: DeletedTxn)
     @Query("DELETE FROM deleted_txns WHERE id = :id") suspend fun deleteDeletedTxn(id: Long)
     @Query("DELETE FROM deleted_txns") suspend fun clearDeletedTxns()
 
