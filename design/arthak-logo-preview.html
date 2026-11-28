@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arthak logo preview</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #000;
+    color: #EDEFEC;
+    font-family: Inter, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 48px 24px 64px;
+  }
+  h1 { font-size: 15px; font-weight: 600; letter-spacing: .18em; text-transform: uppercase; color: #9AA09C; margin: 0 0 36px; }
+  .row { display: flex; align-items: flex-end; gap: 56px; flex-wrap: wrap; justify-content: center; }
+  .cell { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+  .cell span { font-size: 11px; letter-spacing: .12em; color: #7C827E; text-transform: uppercase; }
+  img { display: block; }
+  .lockup { margin-top: 56px; display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .lockup img { width: 112px; height: 112px; }
+  .wordmark { font-size: 20px; font-weight: 600; letter-spacing: .42em; text-indent: .42em; color: #EDEFEC; }
+  .note { margin-top: 12px; font-size: 12px; color: #7C827E; }
+</style>
+</head>
+<body>
+  <h1>Arthak · A / rupee mark</h1>
+  <div class="row">
+    <div class="cell"><img src="arthak-logo.svg" width="384" height="384" alt="Arthak logo large"><span>Icon</span></div>
+    <div class="cell"><img src="arthak-logo.svg" width="144" height="144" alt="Arthak logo medium"><span>Splash</span></div>
+    <div class="cell"><img src="arthak-logo.svg" width="48" height="48" alt="Arthak logo at launcher size"><span>48 dp</span></div>
+  </div>
+  <div class="lockup">
+    <img src="arthak-logo.svg" alt="Arthak emblem">
+    <div class="wordmark">ARTHAK</div>
+    <div class="note">A + ₹ in one stroke · emblem works alone · wordmark only for splash / about</div>
+  </div>
+</body>
+</html>

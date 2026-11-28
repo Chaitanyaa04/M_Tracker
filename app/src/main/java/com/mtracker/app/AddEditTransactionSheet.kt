@@ -98,7 +98,7 @@ private fun ForSummaryRow(
 private fun ForPersonRow(name: String, photo: String, share: Double, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier.fillMaxWidth().clip(shape).clickable(onClick)
+        Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick)
             .background(if (selected) L.accent.copy(alpha = 0.12f) else L.bg)
             .border(1.dp, if (selected) L.accent.copy(alpha = 0.55f) else L.border, shape)
             .padding(12.dp),
