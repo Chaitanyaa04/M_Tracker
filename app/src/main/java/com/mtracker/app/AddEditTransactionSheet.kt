@@ -12,12 +12,12 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Event
-import androidx.compose.material.icons.rounded.Group
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Receipt
@@ -30,8 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -52,44 +52,188 @@ data class LineItem(val name: String = "", val price: String = "")
 /** sign: -1 = discount, +1 = extra charge (tax, delivery…). amount may be "10%" for discounts. */
 data class Adj(val label: String = "", val amount: String = "", val sign: Int = -1)
 
-/** Same visual language as a head tile, used for people, groups and split modes. */
+/** A calm summary of who this expense is for. Selection is colour and shape, never a tick. */
 @Composable
-private fun IconChoice(label: String, icon: ImageVector, selected: Boolean, badge: String? = null, onClick: () -> Unit) {
-    Column(
-        Modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+private fun ForSummaryRow(
+    people: List<Person>, selected: Set<Long>, groups: List<OccasionGroup>, groupFilter: Long,
+    trips: List<Trip>, tripId: Long, yourShare: Double, onClick: () -> Unit
+) {
+    val names = people.filter { it.id in selected }.map { it.name }
+    val title = when {
+        names.isEmpty() -> "Just me"
+        names.size == 1 -> names.first()
+        else -> "${names.first()} +${names.size - 1}"
+    }
+    val context = buildList {
+        if (groupFilter != 0L) add(groups.firstOrNull { it.id == groupFilter }?.name ?: "Group")
+        if (tripId != 0L) add("Event · " + (trips.firstOrNull { it.id == tripId }?.name ?: "Linked"))
+        if (selected.isNotEmpty()) add("You pay ${inr(yourShare.coerceAtLeast(0.0))}")
+    }.joinToString(" · ").ifBlank { "Tap to split with someone" }
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).tactile(onClick)
+            .background(L.bg).border(1.dp, if (selected.isEmpty()) L.border else L.accent.copy(alpha = 0.55f), shape)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.padding(3.dp).size(50.dp).clip(RoundedCornerShape(16.dp))
-                .background(if (selected) L.accent.copy(alpha = 0.16f) else L.bg)
-                .border(1.dp, if (selected) L.accent else L.border, RoundedCornerShape(16.dp)),
+            Modifier.size(40.dp).clip(CircleShape).background(L.surface)
+                .border(1.dp, if (selected.isEmpty()) L.border else L.accent, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Icon(icon, null, tint = if (selected) L.accent else L.text, modifier = Modifier.size(22.dp))
-            if (selected) Text("✓", color = L.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.TopEnd).padding(3.dp))
-            if (badge != null && !selected) Text(badge, color = L.muted, fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(3.dp))
+            val first = people.firstOrNull { it.id in selected }
+            if (first != null) Avatar(first.name, first.photoUri, 32)
+            else Icon(Icons.Rounded.Person, null, tint = L.muted, modifier = Modifier.size(21.dp))
         }
-        Spacer(Modifier.height(3.dp))
-        Text(label, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 1, lineHeight = 14.sp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = L.text, fontSize = 15.sp, maxLines = 1)
+            Text(context, color = L.muted, fontSize = 12.sp, maxLines = 1)
+        }
+        Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.size(18.dp))
     }
 }
 
-/** A simple pill: avatar + name. Selected = accent tint, no tick and no stacked borders. */
 @Composable
-private fun PersonChip(name: String, file: String, selected: Boolean, onClick: () -> Unit) {
+private fun ForPersonRow(name: String, photo: String, share: Double, selected: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Row(
-        Modifier.clip(shape).tactile(onClick)
-            .background(if (selected) L.accent.copy(alpha = 0.18f) else L.bg)
-            .border(1.dp, if (selected) L.accent else L.border, shape)
-            .padding(horizontal = 10.dp, vertical = 7.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Modifier.fillMaxWidth().clip(shape).clickable(onClick)
+            .background(if (selected) L.accent.copy(alpha = 0.12f) else L.bg)
+            .border(1.dp, if (selected) L.accent.copy(alpha = 0.55f) else L.border, shape)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Avatar(name, file, 26)
-        Text(name, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 1)
+        Avatar(name, photo, 34)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, color = L.text, fontSize = 15.sp, maxLines = 1)
+            Text(
+                if (selected) "Owes ${inr(share)}" else "Tap to include",
+                color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 1
+            )
+        }
+        Box(
+            Modifier.size(32.dp).clip(CircleShape)
+                .background(if (selected) L.accent else L.surface)
+                .border(1.dp, if (selected) L.accent else L.border, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(if (selected) "−" else "+", color = if (selected) L.onAccent else L.text, fontSize = 17.sp)
+        }
+    }
+}
+
+/** A focused chooser: one decision at a time, big targets, no ticks, thumb-friendly actions. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ForSheet(
+    people: List<Person>, groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
+    selected: Set<Long>, groupFilter: Long, tripId: Long, total: Double, yourShare: Double,
+    shareOf: (Long) -> Double,
+    onToggle: (Long) -> Unit, onJustMe: () -> Unit, onGroup: (Long) -> Unit,
+    onTrip: (Long) -> Unit, onAddPerson: () -> Unit, onDismiss: () -> Unit
+) {
+    val shownPeople = if (groupFilter == 0L) people else
+        (people.filter { p -> groupMembers.any { m -> m.groupId == groupFilter && m.personId == p.id } }
+            + people.filter { it.id in selected }).distinctBy { it.id }
+    val justMe = selected.isEmpty()
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
+    ) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 20.dp, vertical = 8.dp)) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Cap("For this expense", color = L.accent)
+                        Text("Who's involved?", color = L.text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
+                            .clickable(onClick = onDismiss), contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Rounded.Close, "Close", tint = L.text, modifier = Modifier.size(18.dp)) }
+                }
+
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(L.bg)
+                        .border(1.dp, L.border, RoundedCornerShape(13.dp)).padding(4.dp)
+                ) {
+                    val justMeTab = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                        .clickable { if (!justMe) onJustMe() }
+                        .padding(vertical = 11.dp)
+                    Box(justMeTab.background(if (justMe) L.accent else Color.Transparent), contentAlignment = Alignment.Center) {
+                        Text("Just me", color = if (justMe) L.onAccent else L.text, fontSize = 14.sp)
+                    }
+                    val withPeople = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).padding(vertical = 11.dp)
+                    Box(withPeople.background(if (!justMe) L.accent else Color.Transparent), contentAlignment = Alignment.Center) {
+                        Text("With people", color = if (!justMe) L.onAccent else L.text, fontSize = 14.sp)
+                    }
+                }
+
+                if (selected.isNotEmpty()) Num(
+                    "Bill ${inr(total)} · you pay ${inr(yourShare.coerceAtLeast(0.0))}",
+                    size = 13.sp, color = L.muted
+                )
+
+                if (groups.isNotEmpty() || trips.isNotEmpty()) {
+                    Cap("Filter people · link event", color = L.muted)
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Chip("Everyone", groupFilter == 0L && tripId == 0L) { onGroup(0L); onTrip(0L) }
+                        groups.forEach { g ->
+                            Chip(g.name, groupFilter == g.id) {
+                                onGroup(if (groupFilter == g.id) 0L else g.id)
+                            }
+                        }
+                        trips.forEach { t ->
+                            Chip("Event · ${t.name}", tripId == t.id) {
+                                onTrip(if (tripId == t.id) 0L else t.id)
+                            }
+                        }
+                    }
+                    Text("Groups only narrow names. Events only link the entry.", color = L.muted, fontSize = 12.sp)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (shownPeople.isEmpty()) Text(
+                        if (people.isEmpty()) "Add someone to split a bill with." else "No one in this group yet.",
+                        color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(vertical = 12.dp)
+                    )
+                    shownPeople.forEach { p ->
+                        ForPersonRow(
+                            name = p.name, photo = p.photoUri, share = shareOf(p.id),
+                            selected = p.id in selected, onClick = { onToggle(p.id) }
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(L.bg)
+                        .border(1.dp, L.border, RoundedCornerShape(13.dp))
+                        .clickable(onClick = onAddPerson).padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) { Text("+ Add person", color = L.text, fontSize = 14.sp) }
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(13.dp)).background(L.accent)
+                        .clickable(onClick = onDismiss).padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(if (justMe) "Done" else "Done · ${selected.size}", color = L.onAccent, fontSize = 14.sp)
+                }
+            }
+        }
     }
 }
 
@@ -150,6 +294,9 @@ private fun Quiet(
 @Composable
 private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtotal: Double, total: Double) {
     val shape = RoundedCornerShape(18.dp)
+    var showAdj by remember { mutableStateOf(false) }
+    val activeAdjs = adjs.map { it to adjValue(it, subtotal) }.filter { it.second != 0.0 }
+    val adjTotal = activeAdjs.sumOf { it.second }
     Column(Modifier.fillMaxWidth().clip(shape).background(L.bg).border(1.dp, L.border, shape).padding(16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Rounded.Receipt, null, tint = L.muted, modifier = Modifier.size(16.dp))
@@ -157,6 +304,13 @@ private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtot
             Cap("Bill breakdown", color = L.text)
             Spacer(Modifier.weight(1f))
             InfoTip("Add what you bought, then any discount or extra charge. The total fills the amount above.")
+            Spacer(Modifier.width(8.dp))
+            Icon(
+                if (showAdj) Icons.Rounded.ExpandLess else Icons.Rounded.MoreVert,
+                contentDescription = if (showAdj) "Hide discounts and charges" else "Show discounts and charges",
+                tint = L.muted,
+                modifier = Modifier.size(18.dp).clickable { showAdj = !showAdj }
+            )
         }
         Spacer(Modifier.height(12.dp))
         Cap("Items", color = L.muted)
@@ -176,30 +330,39 @@ private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtot
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("+ Add item", false) { items.add(LineItem()) }
         }
-        if (adjs.isNotEmpty()) {
-            Spacer(Modifier.height(14.dp))
-            Cap("Adjustments", color = L.muted)
-            Spacer(Modifier.height(2.dp))
+        if (!showAdj && activeAdjs.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "${activeAdjs.size} adjustment${if (activeAdjs.size == 1) "" else "s"} hidden · ${inrS(adjTotal)}",
+                color = L.muted, fontSize = 12.sp, maxLines = 1
+            )
         }
-        adjs.forEachIndexed { i, a ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (a.sign < 0) "−" else "+", color = if (a.sign < 0) L.green else L.muted, fontSize = 15.sp)
-                Spacer(Modifier.width(10.dp))
-                Quiet(a.label, { v -> adjs[i] = a.copy(label = v) }, if (a.sign < 0) "Discount" else "Charge", Modifier.weight(1f))
-                Quiet(a.amount, { v -> adjs[i] = a.copy(amount = v.filter { c -> c.isDigit() || c == '.' || c == '%' }.take(9)) }, if (a.sign < 0) "₹ or 10%" else "0.00", Modifier.width(96.dp), right = true)
-                Icon(Icons.Rounded.Close, "Remove adjustment", tint = L.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).clickable { adjs.removeAt(i) })
+        if (showAdj) {
+            if (adjs.isNotEmpty()) {
+                Spacer(Modifier.height(14.dp))
+                Cap("Adjustments", color = L.muted)
+                Spacer(Modifier.height(2.dp))
             }
-        }
-        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("+ Discount", false) { adjs.add(Adj("Discount", "", -1)) }
-            Chip("+ Charge", false) { adjs.add(Adj("Charge", "", 1)) }
+            adjs.forEachIndexed { i, a ->
+                Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (a.sign < 0) "−" else "+", color = if (a.sign < 0) L.green else L.muted, fontSize = 15.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Quiet(a.label, { v -> adjs[i] = a.copy(label = v) }, if (a.sign < 0) "Discount" else "Charge", Modifier.weight(1f))
+                    Quiet(a.amount, { v -> adjs[i] = a.copy(amount = v.filter { c -> c.isDigit() || c == '.' || c == '%' }.take(9)) }, if (a.sign < 0) "₹ or 10%" else "0.00", Modifier.width(96.dp), right = true)
+                    Icon(Icons.Rounded.Close, "Remove adjustment", tint = L.muted, modifier = Modifier.padding(start = 10.dp).size(18.dp).clickable { adjs.removeAt(i) })
+                }
+            }
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("+ Discount", false) { adjs.add(Adj("Discount", "", -1)) }
+                Chip("+ Charge", false) { adjs.add(Adj("Charge", "", 1)) }
+            }
         }
         Spacer(Modifier.height(12.dp))
         Hairline()
         Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Subtotal", color = L.muted, fontSize = 13.sp); Num(inr(subtotal), size = 13.sp, color = L.muted)
         }
-        adjs.forEach { a ->
+        if (showAdj) adjs.forEach { a ->
             val v = adjValue(a, subtotal)
             if (v != 0.0) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(a.label.ifBlank { if (a.sign < 0) "Discount" else "Charge" }, color = L.muted, fontSize = 13.sp)
@@ -254,6 +417,7 @@ fun AddEditTransactionSheet(
     var showDate by remember { mutableStateOf(false) }
     var showHeads by remember { mutableStateOf(false) }
     var showMerchants by remember { mutableStateOf(false) }
+    var showFor by remember { mutableStateOf(false) }
     var showMore by remember { mutableStateOf(!isNew || d.type == "TRANSFER") }
     var groupFilter by remember { mutableLongStateOf(0L) }   // just narrows the people row; never saved as a head
     var catTouched by remember { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
@@ -455,44 +619,33 @@ fun AddEditTransactionSheet(
                 Picker("To", accName(toId), accOptions, { toId = it }, Modifier.weight(1f))
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Cap(if (showMore) "Less" else "More",
-                    Modifier.clickable { showMore = !showMore }.padding(vertical = 4.dp), color = L.text)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).background(L.bg)
+                        .border(1.dp, L.border, RoundedCornerShape(10.dp))
+                        .clickable { showMore = !showMore }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        if (showMore) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        null, tint = L.accent, modifier = Modifier.size(18.dp)
+                    )
+                    Text(if (showMore) "Less details" else "More details", color = L.text, fontSize = 13.sp)
+                }
                 InfoTip("People, custom shares, event, route, date, tag and repeat.")
             }
             if (showMore) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // People and occasion groups share one row of tiles. A group only narrows
-                    // the people shown; it never becomes a head or changes the chosen head.
+                    // One clear summary opens a focused chooser. No check marks, no crowded tiles.
                     if (type == "EXPENSE") {
-                        val selected = people.filter { it.id in peopleSel }
-                        val shownPeople = if (groupFilter == 0L) people else
-                            (people.filter { p -> groupMembers.any { m -> m.groupId == groupFilter && m.personId == p.id } }
-                                + selected).distinctBy { it.id }
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CapInfo("For", "Tap people to split. Groups only filter names; events only link the entry.", color = L.text)
-                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                IconChoice("Just me", Icons.Rounded.Person, peopleSel.isEmpty()) {
-                                    peopleSel = emptySet(); groupFilter = 0L
-                                }
-                                groups.forEach { g ->
-                                    IconChoice(g.name, Icons.Rounded.Group, groupFilter == g.id,
-                                        badge = groupMembers.count { it.groupId == g.id }.takeIf { it > 0 }?.toString()) {
-                                        groupFilter = if (groupFilter == g.id) 0L else g.id
-                                    }
-                                }
-                                trips.forEach { t ->
-                                    IconChoice(t.name.take(12), Icons.Rounded.Event, tripId == t.id) {
-                                        tripId = if (tripId == t.id) 0L else t.id
-                                    }
-                                }
-                                shownPeople.forEach { p ->
-                                    PersonChip(p.name, p.photoUri, p.id in peopleSel) {
-                                        peopleSel = if (p.id in peopleSel) peopleSel - p.id else peopleSel + p.id
-                                    }
-                                }
-                                IconChoice("+", Icons.Rounded.Add, false) { addingPerson = true }
-                            }
+                            CapInfo("For", "Choose who shares this expense.", color = L.text)
+                            ForSummaryRow(
+                                people = people, selected = peopleSel, groups = groups,
+                                groupFilter = groupFilter, trips = trips, tripId = tripId,
+                                yourShare = yourShare, onClick = { showFor = true }
+                            )
                             if (peopleSel.isNotEmpty()) {
                                 CapInfo("Shares", "What each person owes. 0 is allowed. Your share is the rest.", color = L.text)
                                 peopleSel.forEach { id ->
@@ -613,10 +766,28 @@ fun AddEditTransactionSheet(
             onDismissRequest = { addingPerson = false }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
             title = { Cap("Add a person", color = L.text) },
             text = { Field("Name", nm, { nm = it.take(100) }) },
-            confirmButton = { TextButton({ if (nm.isNotBlank()) { onAddPerson(nm.trim()) { id -> peopleSel = peopleSel + id }; addingPerson = false } }) { Text("Add") } },
+            confirmButton = {
+                TextButton({
+                    if (nm.isNotBlank()) onAddPerson(nm.trim()) { id -> peopleSel = peopleSel + id }
+                    addingPerson = false
+                    showFor = false
+                }) { Text("Add") }
+            },
             dismissButton = { TextButton({ addingPerson = false }) { Text("Cancel") } }
         )
     }
+
+    if (showFor && type == "EXPENSE") ForSheet(
+        people = people, groups = groups, groupMembers = groupMembers, trips = trips,
+        selected = peopleSel, groupFilter = groupFilter, tripId = tripId,
+        total = baseTotal, yourShare = yourShare, shareOf = { id -> shareOf(id) },
+        onToggle = { id -> peopleSel = if (id in peopleSel) peopleSel - id else peopleSel + id },
+        onJustMe = { peopleSel = emptySet(); groupFilter = 0L },
+        onGroup = { groupFilter = it },
+        onTrip = { tripId = it },
+        onAddPerson = { addingPerson = true },
+        onDismiss = { showFor = false }
+    )
 
     if (showHeads) HeadsSheet(
         heads = heads, initialKind = kind, selected = category, usage = usage, showKindSwitch = false,

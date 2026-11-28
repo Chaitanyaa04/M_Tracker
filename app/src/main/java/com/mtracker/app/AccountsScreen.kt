@@ -43,15 +43,18 @@ import kotlin.math.abs
 private fun typeName(t: String) = when (t) {
     "CASH" -> "Cash"
     "CARD" -> "Credit card"
-    "UPI" -> "UPI"
-    "WALLET" -> "Wallet"
+    "UPI" -> "UPI wallet"
+    "WALLET" -> "Wallet / UPI"
     "BANK" -> "Bank account"
     else -> t.lowercase().replaceFirstChar { it.uppercase() }
 }
 
+/** UPI and wallets behave the same here, so they share one meaningful type. Old UPI data stays valid. */
+private fun isWalletLike(t: String) = t == "WALLET" || t == "UPI"
+
 private val ACCOUNT_TYPES = listOf(
-    "Bank account" to "BANK", "Cash" to "CASH", "UPI" to "UPI",
-    "Wallet" to "WALLET", "Credit card" to "CARD", "Custom…" to "CUSTOM"
+    "Bank account" to "BANK", "Cash" to "CASH",
+    "Wallet / UPI" to "WALLET", "Credit card" to "CARD", "Custom…" to "CUSTOM"
 )
 
 /** Custom labels are stored as short uppercase tokens so backups stay portable and safe to parse. */
@@ -198,7 +201,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, modifier: Modifier = M
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     Stat("Cash & bank", m(inrS(cashBank)))
                     Stat("Cards owed", m(inr(owed)))
-                    Stat("UPI & wallets", m(inrS(total("UPI") + total("WALLET"))))
+                    Stat("Wallets & UPI", m(inrS(accs.filter { isWalletLike(it.type) }.sumOf { bal[it.id] ?: 0.0 })))
                 }
             }
         }
@@ -295,7 +298,21 @@ fun AccountDialog(account: Account?, onDismiss: () -> Unit, onSave: (Account) ->
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Field("Name", name, { name = it })
-                Picker("Type", typeName(type), ACCOUNT_TYPES, { type = it })
+                CapInfo(
+                    "Type",
+                    "Bank, cash and card change how balances are grouped. Wallet / UPI are the same here; cards store what you owe.",
+                    color = L.text
+                )
+                Picker("", typeName(type), ACCOUNT_TYPES, { type = it })
+                Text(
+                    when (type) {
+                        "BANK" -> "Savings or current account. Balance can go negative only if you enter it that way."
+                        "CASH" -> "Money you carry. No special rules."
+                        "CARD" -> "Enter the amount owed. A negative balance means you owe the card."
+                        "WALLET", "UPI" -> "UPI apps and prepaid wallets behave the same: a plain balance."
+                        else -> "Your own label. No special rules, and it stays inside your backup."
+                    }, color = L.muted, fontSize = 12.sp
+                )
                 if (type == "CUSTOM") Field("Custom type (e.g. Gold)", customType, { customType = it })
                 Field(openLabel, openingText, { openingText = it }, kb = KeyboardType.Decimal)
                 SwitchRow("Use as default account", isDefault) { isDefault = it }

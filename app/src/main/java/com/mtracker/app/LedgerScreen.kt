@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.Instant
@@ -102,14 +103,16 @@ fun LedgerScreen(
     val netByDate = remember(groups) { groups.associate { (date, list) -> date to netOf(list) } }
     val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH).format(sel)
 
-    // Safe-to-spend: what's left of the overall monthly cap, spread over the days that remain.
-    val overall = budgets.firstOrNull { it.name == OVERALL }?.amount
+    // Safe-to-spend follows the same derived overall as Budgets: head caps summed, never a separate cap.
+    val monthlyCaps = budgets.filter { !it.name.startsWith(DAY_PREFIX) && it.name != OVERALL }
+    val overall = monthlyCaps.map { it.amount }.sum().takeIf { monthlyCaps.isNotEmpty() }
     val now = LocalDate.now()
     val daysLeft = now.lengthOfMonth() - now.dayOfMonth + 1
     val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= monthStart() }
     val spentToday = counted.filter { it.date == today() }.sumOf { it.myAmount }
     val spentBefore = counted.sumOf { it.myAmount } - spentToday
-    val dailyCap = budgets.firstOrNull { it.name == DAY_OVERALL }?.amount
+    val dailyCaps = budgets.filter { it.name.startsWith(DAY_PREFIX) && it.name.removePrefix(DAY_PREFIX) != OVERALL }
+    val dailyCap = dailyCaps.map { it.amount }.sum().takeIf { dailyCaps.isNotEmpty() }
     val safeToday = dailyCap ?: overall?.let { maxOf(0.0, it - spentBefore) / daysLeft }
 
     LazyColumn(modifier.fillMaxSize()) {
@@ -172,7 +175,10 @@ fun LedgerScreen(
                 }
                 if (searching) {
                     Spacer(Modifier.height(12.dp))
-                    Field("Search", query, { query = it })
+                    Field(
+                        "Search entries", query, { query = it },
+                        imeAction = ImeAction.Search, autoFocus = true
+                    )
                 }
             }
             Hairline()
@@ -184,7 +190,7 @@ fun LedgerScreen(
         if (period == "MONTH" && !isSearch) {
             item(key = "dh") { Cap("Days", Modifier.padding(24.dp, 16.dp, 24.dp, 4.dp), color = L.text) }
             items(dayGroups, key = { "d${it.key}" }) { (date, list) ->
-                DaySummaryRow(dayHeading(date), netOf(list), list.size, selectedDay == date, paren) {
+                DaySummaryRow(date, netOf(list), list.size, selectedDay == date, paren) {
                     selectedDay = if (selectedDay == date) 0L else date
                 }
             }
@@ -201,8 +207,12 @@ fun LedgerScreen(
         groups.forEach { (date, list) ->
             item(key = "h$date") {
                 val net = netByDate[date] ?: 0.0
-                Row(Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 6.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Cap(dayHeading(date), color = L.text)
+                Row(Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(shortDate(date), color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                        val aside = dayLabel(date).takeIf { it != shortDate(date) }
+                        if (aside != null) Text(aside, color = L.muted, fontSize = 11.sp, maxLines = 1)
+                    }
                     Num(balanceText(net, paren), size = 12.sp, color = balanceColor(net))
                 }
             }
@@ -403,16 +413,18 @@ fun SafeStrip(remaining: Double, safe: Double, spentToday: Double, daysLeft: Int
 }
 
 @Composable
-fun DaySummaryRow(label: String, net: Double, count: Int, expanded: Boolean, parens: Boolean, onClick: () -> Unit) {
+fun DaySummaryRow(date: Long, net: Double, count: Int, expanded: Boolean, parens: Boolean, onClick: () -> Unit) {
+    val main = shortDate(date)
+    val note = dayLabel(date).takeIf { it != main }?.let { "$it · $count entries" } ?: "$count entries"
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
         .background(if (expanded) L.surface else Color.Transparent).padding(16.dp, 10.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Cap(label, color = if (expanded) L.text else L.muted)
-            Num("$count entries", size = 12.sp, color = L.muted)
+            Text(main, color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(note, color = L.muted, fontSize = 12.sp, maxLines = 1)
         }
-        Num(balanceText(net, parens), size = 15.sp, color = balanceColor(net))
-        Spacer(Modifier.width(8.dp))
+        Num(balanceText(net, parens), size = 14.sp, color = balanceColor(net))
+        Spacer(Modifier.width(6.dp))
         Cap(if (expanded) "⌃" else "⌄", color = L.muted)
     }
 }

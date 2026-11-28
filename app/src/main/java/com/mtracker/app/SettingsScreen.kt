@@ -325,7 +325,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
         val shown = installed.filter { q.isBlank() || it.first.contains(q, true) }
         ModalBottomSheet(onDismissRequest = { browse = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false), containerColor = L.surface,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-            Column(Modifier.padding(horizontal = 24.dp)) { Cap("Add an app", color = L.text); Spacer(Modifier.height(8.dp)); Field("Search", q, { q = it }) }
+            Column(Modifier.padding(horizontal = 24.dp)) { Cap("Add an app", color = L.text); Spacer(Modifier.height(8.dp)); Field("Search", q, { q = it }, autoFocus = true) }
             LazyColumn(Modifier.heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
                 lazyItems(shown, key = { it.second }) { (label, pkg) ->
                     val on = sel.containsKey(pkg)

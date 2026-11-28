@@ -4,7 +4,7 @@ import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
-/** type: BANK | CASH | CARD | UPI | WALLET or a custom label. Cards carry a negative balance when money is owed. */
+/** type: BANK | CASH | CARD | WALLET | UPI (legacy wallet) or a custom label. Cards carry a negative balance when money is owed. */
 @Entity(tableName = "accounts")
 data class Account(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,

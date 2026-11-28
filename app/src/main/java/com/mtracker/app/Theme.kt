@@ -24,15 +24,19 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -238,17 +242,32 @@ private fun appSwitchColors() = SwitchDefaults.colors(
 @Composable
 fun Field(
     label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier,
-    kb: KeyboardType = KeyboardType.Text, size: TextUnit = 16.sp, secret: Boolean = false
+    kb: KeyboardType = KeyboardType.Text, size: TextUnit = 16.sp, secret: Boolean = false,
+    focus: FocusRequester? = null, imeAction: ImeAction = ImeAction.Done,
+    autoFocus: Boolean = false
 ) {
+    val ownFocus = remember { FocusRequester() }
+    val target = focus ?: ownFocus
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(autoFocus, target) {
+        if (autoFocus) {
+            runCatching { target.requestFocus() }
+            keyboard?.show()
+        }
+    }
     Column(modifier) {
         Cap(label)
         BasicTextField(
             value, onChange, singleLine = true,
             textStyle = TextStyle(color = L.text, fontSize = size, fontFeatureSettings = "tnum"),
             cursorBrush = SolidColor(L.text),
-            keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else kb),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (secret) KeyboardType.Password else kb,
+                imeAction = imeAction
+            ),
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
             modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 8.dp)
+                .focusRequester(target)
         )
         Hairline()
     }

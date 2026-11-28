@@ -252,7 +252,7 @@ fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Un
         Column(Modifier.fillMaxWidth().imePadding()) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Cap("Merchants", color = L.text)
-                Field("Search past merchants", q, { q = it })
+                Field("Search past merchants", q, { q = it }, autoFocus = true)
             }
             LazyColumn(Modifier.heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 listItems(shown, key = { it }) { n ->
@@ -339,7 +339,7 @@ fun HeadsSheet(
     val list = heads.filter { it.kind == kind }
     val names = list.map { it.name }
     val shown = list.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }.map { it.name }
-    // "Other" stays last, so the + tile is always the final choice.
+    // "Other" stays last so it never crowds the common heads.
     val order = shown.withIndex().associate { it.value to it.index }
     val ordered = shown.sortedWith(compareBy<String> { it.equals("Other", ignoreCase = true) }
         .thenBy { order[it] ?: Int.MAX_VALUE })
@@ -369,11 +369,14 @@ fun HeadsSheet(
         Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (hint != null) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(label, color = L.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                         InfoTip(hint)
                     }
-                } else Cap(label, color = L.text)
+                } else Cap(label, Modifier.weight(1f), color = L.text)
+                if (onCreate != null) IconButton(onClick = { creating = true }) {
+                    Icon(Icons.Rounded.Add, "New head", tint = L.text)
+                }
             }
             if (showKindSwitch) EntryTypeSwitch(
                 selected = kind,
@@ -384,7 +387,7 @@ fun HeadsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 showTransfer = onTransfer != null
             )
-            Field("Search heads", q, { q = it })
+            Field("Search heads", q, { q = it }, autoFocus = true)
         }
         LazyVerticalGrid(
             GridCells.Fixed(4), Modifier.fillMaxWidth().height(420.dp),   // fixed so type switches never resize the tray
@@ -408,19 +411,6 @@ fun HeadsSheet(
                         }
                     }
                     items(inGroup, key = { "a${index}_$it" }) { n -> HeadChoice(n, n == selected) { onPick(n, kind) } }
-                }
-            }
-            if (onCreate != null) item(key = "new") {
-                Column(
-                    Modifier.clip(RoundedCornerShape(14.dp)).clickable { creating = true }.padding(vertical = 6.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier.padding(3.dp).size(52.dp).clip(RoundedCornerShape(17.dp)).border(1.dp, L.border, RoundedCornerShape(17.dp)),
-                        contentAlignment = Alignment.Center
-                    ) { Text("+", color = L.text, fontSize = 26.sp) }
-                    Spacer(Modifier.height(4.dp))
-                    Text("New", color = L.muted, fontSize = 12.sp)
                 }
             }
         }
