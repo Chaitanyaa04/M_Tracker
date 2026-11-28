@@ -1,7 +1,21 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- One rising A stroke; its right leg becomes the rupee stem. -->
     <path
-        android:pathData="M39,36 H69 M39,46 H69 M42,36 H52 C64,36 64,56 52,56 H42 M42,56 L62,77"
-        android:strokeColor="#FFFFFF" android:strokeWidth="5.5"
+        android:pathData="M26,82 C38,62 50,38 58,26 C64,19 72,23 72,34 L72,82"
+        android:strokeColor="#EDEFEC" android:strokeWidth="8"
         android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <!-- The rupee's two bars double as the A crossbar. -->
+    <path
+        android:pathData="M44,44 H82"
+        android:strokeColor="#9AA09C" android:strokeWidth="3.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M39,55 H82"
+        android:strokeColor="#C7CDC8" android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <!-- Single point of evidence at the turn. -->
+    <path
+        android:pathData="M55.6,26 A2.4,2.4 0 1,0 60.4,26 A2.4,2.4 0 1,0 55.6,26 Z"
+        android:fillColor="#EDEFEC" />
 </vector>

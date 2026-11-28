@@ -1,0 +1,19 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <!-- Themed launcher icons keep the hierarchy with alpha, not different colours. -->
+    <path
+        android:pathData="M26,82 C38,62 50,38 58,26 C64,19 72,23 72,34 L72,82"
+        android:strokeColor="#FFFFFF" android:strokeWidth="8"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path
+        android:pathData="M44,44 H82"
+        android:strokeColor="#99FFFFFF" android:strokeWidth="3.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M39,55 H82"
+        android:strokeColor="#D9FFFFFF" android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M55.6,26 A2.4,2.4 0 1,0 60.4,26 A2.4,2.4 0 1,0 55.6,26 Z"
+        android:fillColor="#FFFFFF" />
+</vector>
