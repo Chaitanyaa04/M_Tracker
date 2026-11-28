@@ -335,7 +335,6 @@ fun AddEditTransactionSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        windowInsets = WindowInsets(0, 0, 0, 0),   // keep the sheet anchored when the keypad opens
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
     ) {
         Column(

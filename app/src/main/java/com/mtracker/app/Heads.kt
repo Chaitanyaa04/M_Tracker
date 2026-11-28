@@ -247,10 +247,9 @@ fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Un
     val shown = names.filter { typed.isBlank() || it.contains(typed, ignoreCase = true) }
     ModalBottomSheet(
         onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        windowInsets = WindowInsets(0, 0, 0, 0)
+        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().imePadding()) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Cap("Merchants", color = L.text)
                 Field("Search past merchants", q, { q = it })
@@ -363,12 +362,11 @@ fun HeadsSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        windowInsets = WindowInsets(0, 0, 0, 0),   // switching type must not resize the tray
         dragHandle = {
             Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border))
         }
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.fillMaxWidth().imePadding().padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                 if (hint != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {

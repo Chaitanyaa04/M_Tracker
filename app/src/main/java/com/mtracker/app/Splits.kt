@@ -2,7 +2,7 @@ package com.mtracker.app
 
 import org.json.JSONArray
 import org.json.JSONObject
-import kotlin.math.isFinite
+import kotlin.isFinite
 
 /**
  * Custom split metadata lives inside the existing `items` JSON column, so old backups and
@@ -10,24 +10,26 @@ import kotlin.math.isFinite
  */
 data class SplitInfo(val groupId: Long, val shares: Map<Long, Double>)
 
-fun parseSplit(json: String): SplitInfo? = try {
-    val s = JSONObject(json).optJSONObject("s") ?: return null
-    val groupId = s.optLong("g", 0L)
-    if (groupId == 0L) return null
-    // One bad share must not hide the whole group: edit/delete still find every sibling row.
-    val shares = buildMap<Long, Double> {
-        s.optJSONArray("p")?.let { rows ->
-            for (i in 0 until rows.length()) runCatching {
-                val row = rows.getJSONArray(i)
-                val id = row.getLong(0)
-                val amount = row.getDouble(1)
-                if (id != 0L && amount.isFinite() && amount >= 0.0) put(id, amount)
+fun parseSplit(json: String): SplitInfo? {
+    return try {
+        val s = JSONObject(json).optJSONObject("s") ?: return null
+        val groupId = s.optLong("g", 0L)
+        if (groupId == 0L) return null
+        // One bad share must not hide the whole group: edit/delete still find every sibling row.
+        val shares = buildMap<Long, Double> {
+            s.optJSONArray("p")?.let { rows ->
+                for (i in 0 until rows.length()) runCatching {
+                    val row = rows.getJSONArray(i)
+                    val id = row.getLong(0)
+                    val amount = row.getDouble(1)
+                    if (id != 0L && amount.isFinite() && amount >= 0.0) put(id, amount)
+                }
             }
         }
+        SplitInfo(groupId, shares)
+    } catch (_: Exception) {
+        null
     }
-    SplitInfo(groupId, shares)
-} catch (_: Exception) {
-    null
 }
 
 /** Group id is read on its own so a damaged share list cannot orphan sibling rows. */
