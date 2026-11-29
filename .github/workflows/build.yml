@@ -104,12 +104,15 @@ jobs:
       - name: Name the APK
         env:
           VERSION_NAME: ${{ steps.ver.outputs.name }}
+          STABLE: ${{ startsWith(github.ref, 'refs/tags/v') && 'true' || 'false' }}
         run: |
           set -euo pipefail
           APK="app/build/outputs/apk/release/app-release.apk"
           test -f "$APK"
           mkdir -p dist
           cp "$APK" "dist/Arthak-${VERSION_NAME}.apk"
+          # Stable releases also get a fixed name for the public share link.
+          if [ "$STABLE" = "true" ]; then cp "$APK" "dist/Arthak-latest.apk"; fi
 
       - name: Verify signed APK
         env:

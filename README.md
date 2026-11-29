@@ -46,6 +46,16 @@ First install: download the APK from the Releases page and install it from your 
 
 Afterwards, the app checks GitHub daily and on resume. The update source is pinned to the repository this build came from and cannot be changed from Settings. **Normal** (the default) only offers stable `v*` releases; opt into **Developer** in Settings → App updates to also get dev builds. Normal shows one notification per new stable release; Developer shows one notification for each unseen newer release, stacked separately. Downloading is restricted to trusted GitHub Releases HTTPS hosts, capped at 100 MB, checked against the installed signing certificate and package name, required to have a higher Android version code than the installed app, and installed only through Android's own confirmation screen.
 
+## Share with friends
+
+Use this permanent link—it always downloads the newest stable APK without opening GitHub:
+
+```text
+https://github.com/Chaitanyaa04/M_Tracker/releases/latest/download/Arthak-latest.apk
+```
+
+The app also has **Settings → App & help → Share Arthak** to send the same link.
+
 ## Themes
 
 System, Paper (light), OLED (pure black) and Soft Dark (charcoal) are available in Settings. All four chips stay reachable on narrow screens; System dark uses Soft Dark, and OLED Black keeps a true black background with lighter card surfaces, outlines and secondary text so controls stay distinguishable. Appearance also controls balance signs and the daily safe-to-spend card, which is off by default. Budget and safe-to-spend bars are filled bars with a visible track and a pace marker.

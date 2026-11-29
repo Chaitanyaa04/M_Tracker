@@ -1,6 +1,7 @@
 package com.mtracker.app
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Today
@@ -77,6 +79,17 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.json.JSONObject
 import kotlin.math.roundToInt
+
+private const val ARTHAK_SHARE_URL = "https://github.com/Chaitanyaa04/M_Tracker/releases/latest/download/Arthak-latest.apk"
+
+private fun shareArthak(c: Context) {
+    val text = "Arthak — private offline expense tracker\n$ARTHAK_SHARE_URL"
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    c.openSafely(Intent.createChooser(intent, "Share Arthak"))
+}
 
 @Composable
 fun SettingsScreen(
@@ -155,7 +168,8 @@ private fun MiniIcon(icon: ImageVector, label: String, tint: Color = L.text, onC
 
 @Composable
 private fun SettingsHome(go: (String) -> Unit) {
-    val latest by AppPrefs.get(androidx.compose.ui.platform.LocalContext.current).latestTag.collectAsState()
+    val ctx = LocalContext.current
+    val latest by AppPrefs.get(ctx).latestTag.collectAsState()
     val hasUpdate = latest.isNotBlank() && Updater.isNewer(latest, BuildConfig.VERSION_NAME)
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 110.dp)) {
         item { Cap("Look & safety", Modifier.padding(24.dp, 12.dp, 24.dp, 8.dp), color = L.text) }
@@ -187,6 +201,7 @@ private fun SettingsHome(go: (String) -> Unit) {
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
                 NavRow("App updates", if (hasUpdate) "$latest is available" else "Version ${BuildConfig.VERSION_NAME}", Icons.Rounded.SystemUpdate, false) { go("updates") }
+                NavRow("Share Arthak", "One link downloads latest APK", Icons.Rounded.Share, false) { shareArthak(ctx) }
                 NavRow("Install & permissions", "Play Protect, usage access", Icons.Rounded.Help, false) { go("help") }
                 NavRow("About Arthak", "Version & build info", Icons.Rounded.Info, true) { go("about") }
             }
