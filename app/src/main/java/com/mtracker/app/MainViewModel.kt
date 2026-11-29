@@ -88,6 +88,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     val txns = repo.txns.eager(emptyList())
     val accounts = repo.accounts.eager(emptyList())
+    /** Shared display order for the pager and every account picker. */
+    val orderedAccounts = combine(accounts, prefs.accountOrder) { all, order -> all.inDisplayOrder(order) }.eager(emptyList())
     val budgets = repo.budgets.eager(emptyList())
     val pending = repo.pending.eager(emptyList())
     val recurring = repo.recurring.eager(emptyList())
@@ -105,6 +107,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val tripMembers = repo.tripMembers.eager(emptyList())
     val tripDebts = repo.tripDebts.eager(emptyList())
     val peopleNames = persons.map { l -> l.associate { it.id to it.name } }.eager(emptyMap())
+    /** Existing tags from saved entries, for the entry sheet's tag picker. */
+    val tags = txns.map { l -> l.map { it.tag.trim() }.filter { it.isNotBlank() }.distinct().sorted() }.eager(emptyList())
     /** personId -> balance. Positive = they owe you, negative = you owe them. */
     val personBalances = txns.map { l -> PeopleMath.balances(l) }.eager(emptyMap())
 
@@ -151,6 +155,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         materialize()
         viewModelScope.launch {
             repo.clearPendingExtras()   // old builds cached notification text; new prompts never do
+            repo.pruneRecycleBin()      // recycle bin only; normal ledger history is never auto-removed
             if (!prefs.defaultHeadsSeededV6.value) {
                 repo.seedDefaultHeads()
                 prefs.setDefaultHeadsSeededV6(true)
@@ -266,10 +271,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onResult(repo.restoreDeleted(item))
     }
     fun deleteDeletedForever(id: Long) = viewModelScope.launch { repo.deleteDeletedForever(id) }
+    fun deleteAllDeletedForever(onResult: (Int) -> Unit = {}) = viewModelScope.launch {
+        onResult(repo.deleteAllDeletedForever())
+    }
     fun restoreDefaultHeads() = viewModelScope.launch {
         repo.seedDefaultHeads(); prefs.setDefaultHeadsSeededV6(true)
     }
     fun saveAccount(a: Account) = viewModelScope.launch { repo.saveAccount(a) }
+    fun adjustBalance(accountId: Long, target: Double, onResult: (Double, String) -> Unit) =
+        viewModelScope.launch {
+            runCatching { repo.adjustBalance(accountId, target) }
+                .onSuccess { diff ->
+                    onResult(diff, if (diff == 0.0) "Already at that balance"
+                    else "Adjusted by ${inr(kotlin.math.abs(diff))} under Suspense")
+                }
+                .onFailure { onResult(0.0, it.message ?: "Could not adjust balance") }
+        }
     fun deleteAccount(id: Long) = viewModelScope.launch { repo.deleteAccount(id) }
     fun setBudget(name: String, amount: Double) = viewModelScope.launch { repo.setBudget(name, amount) }
     fun addCategory(name: String, kind: String) = viewModelScope.launch { if (name.isNotBlank()) repo.addCategory(name, kind) }
@@ -303,6 +320,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun reorderHeads(kind: String, names: List<String>, fail: (String) -> Unit = {}) = viewModelScope.launch {
         runCatching { repo.reorderCategories(kind, names) }
             .onFailure { fail(it.message ?: "Could not reorder heads.") }
+    }
+    fun pauseRecurring(id: Long, until: Long, onDone: () -> Unit = {}) = viewModelScope.launch {
+        repo.pauseRecurring(id, until); onDone()
+    }
+    fun resumeRecurring(id: Long, nextDue: Long = today(), onDone: () -> Unit = {}) = viewModelScope.launch {
+        repo.resumeRecurring(id, nextDue); onDone()
     }
     fun deleteRecurring(id: Long) = viewModelScope.launch { repo.deleteRecurring(id) }
     fun markNoSpend() = viewModelScope.launch { repo.markNoSpend(today()) }

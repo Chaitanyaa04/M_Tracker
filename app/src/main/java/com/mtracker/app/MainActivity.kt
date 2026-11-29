@@ -27,9 +27,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -175,7 +175,7 @@ class MainActivity : FragmentActivity() {
 }
 
 private val TABS = listOf("Ledger", "Accounts", "Budgets", "Insights")
-private val TAB_ICONS = listOf(Icons.Rounded.ReceiptLong, Icons.Rounded.AccountBalanceWallet, Icons.Rounded.Flag, Icons.Rounded.Insights)
+private val TAB_ICONS = listOf(Icons.Rounded.ReceiptLong, Icons.Rounded.AccountBalanceWallet, Icons.Rounded.Savings, Icons.Rounded.Insights)
 
 @Composable
 fun App(vm: MainViewModel, onAuth: () -> Unit, onConfirm: (String, () -> Unit) -> Unit) {
@@ -243,18 +243,21 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val apps by vm.prefs.apps.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var lastBack by remember { mutableLongStateOf(0L) }
     var settingsStart by remember { mutableStateOf("home") }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val draft by vm.draft.collectAsState()
     val headFirst by vm.headFirst.collectAsState()
     val entryGeneration by vm.entryGeneration.collectAsState()
-    val accs by vm.accounts.collectAsState()
+    val accs by vm.orderedAccounts.collectAsState()
     val heads by vm.visibleCategories.collectAsState()
     val usage by vm.usage.collectAsState()
     val iconMap by vm.iconMap.collectAsState()
     val recents by vm.recents.collectAsState()
     val merchants by vm.merchantNames.collectAsState()
+    val tags by vm.tags.collectAsState()
+    val entryLayout by vm.prefs.entryLayout.collectAsState()
     val people by vm.persons.collectAsState()
     val groups by vm.groups.collectAsState()
     val groupMembers by vm.groupMembers.collectAsState()
@@ -296,7 +299,20 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
-    BackHandler(showSettings) { showSettings = false }
+    BackHandler(enabled = showSettings) { showSettings = false }
+    BackHandler(enabled = !showSettings) {
+        if (tab != 0) {
+            tab = 0
+            lastBack = 0L
+        } else {
+            val now = System.currentTimeMillis()
+            if (now - lastBack < 2_000L) (ctx as Activity).finish()
+            else {
+                lastBack = now
+                Toast.makeText(ctx, "Press back again to exit", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     CompositionLocalProvider(LocalHeadIcons provides iconMap) {
         Scaffold(
@@ -312,7 +328,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                     horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("₹", color = L.text, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+                        BrandMark(22.dp)
                         Spacer(Modifier.width(10.dp))
                         Cap(if (showSettings) "Settings" else TABS[tab], color = L.text)
                     }
@@ -347,8 +363,9 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                             onDelete = { tx -> deleteTxn(tx) },
                             onPending = { p, a -> if (a == "DISMISS") vm.dismissPending(p) else vm.fromPending(p, a) }
                         )
-                        1 -> AccountsScreen(vm, onTransfer = { vm.newDraft("TRANSFER") })
-                        2 -> PlanScreen(vm)
+                        1 -> AccountsScreen(vm, onTransfer = { vm.newDraft("TRANSFER") },
+                            onMsg = { m -> scope.launch { snackbar.showSnackbar(m) } })
+                        2 -> BudgetsScreen(vm)
                         else -> InsightsScreen(vm)
                     }
                 }
@@ -373,7 +390,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
             } ?: draft?.let { d ->
                 AddEditTransactionSheet(
                     d, accs, heads, usage, recents = recents, merchantNames = merchants,
-                    lookup = { vm.lookup(it) },
+                    allTags = tags, layout = entryLayout, lookup = { vm.lookup(it) },
                     people = people, groups = groups, groupMembers = groupMembers, trips = trips,
                     lastTrip = { vm.lastTrip() }, places = { vm.places() }, routes = { vm.usualRoutes() },
                     onAddPerson = { n, cb -> vm.addPerson(n, cb) },

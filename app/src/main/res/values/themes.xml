@@ -1,7 +1,7 @@
 <resources>
     <style name="Theme.MTracker.Starting" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">#000000</item>
-        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_brand_mark</item>
         <item name="postSplashScreenTheme">@style/Theme.MTracker</item>
     </style>
     <style name="Theme.MTracker" parent="android:Theme.DeviceDefault.NoActionBar">

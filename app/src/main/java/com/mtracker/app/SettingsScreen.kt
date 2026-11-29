@@ -18,6 +18,8 @@ import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Help
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
@@ -25,9 +27,15 @@ import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Today
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
@@ -45,6 +53,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -64,6 +73,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import org.json.JSONObject
 import kotlin.math.roundToInt
 
 @Composable
@@ -85,6 +95,7 @@ fun SettingsScreen(
             "reminders" -> RemindersPage(vm, back) { page = "help" }
             "habits" -> HabitsPage(vm, back)
             "categories" -> CategoriesPage(vm, onMsg, back)
+            "entryform" -> EntryFormPage(vm, back)
             "recurring" -> RecurringPage(vm, back)
             "data" -> DataPage(vm, onMsg, onConfirm, back)
             "recycle" -> RecycleBinPage(vm, onMsg, onConfirm, back)
@@ -129,6 +140,17 @@ private fun NavRow(title: String, sub: String, icon: ImageVector, last: Boolean,
     }
 }
 
+/** Compact icon action with an accessible label, used where words made rows too wide. */
+@Composable
+private fun MiniIcon(icon: ImageVector, label: String, tint: Color = L.text, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(9.dp)
+    Box(
+        Modifier.size(30.dp).clip(shape).border(1.dp, L.border, shape).background(L.surface)
+            .tactile(onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, label, tint = tint, modifier = Modifier.size(16.dp)) }
+}
+
 @Composable
 private fun SettingsHome(go: (String) -> Unit) {
     val latest by AppPrefs.get(androidx.compose.ui.platform.LocalContext.current).latestTag.collectAsState()
@@ -147,6 +169,7 @@ private fun SettingsHome(go: (String) -> Unit) {
                 NavRow("Payment reminders", "Payment apps, prompts & quiet periods", Icons.Rounded.Notifications, false) { go("reminders") }
                 NavRow("Daily check-in", "Evening nudge", Icons.Rounded.Today, false) { go("habits") }
                 NavRow("Expense & income heads", "Names, icons, order, hidden", Icons.Rounded.Label, false) { go("categories") }
+                NavRow("Entry form layout", "Drag fields · show, more or hide", Icons.Rounded.FormatListBulleted, false) { go("entryform") }
                 NavRow("Repeating transactions", "Rent, subscriptions, SIPs", Icons.Rounded.Repeat, true) { go("recurring") }
             }
         }
@@ -189,8 +212,13 @@ private fun AppearancePage(vm: MainViewModel, onBack: () -> Unit) {
                 }
                 Spacer(Modifier.height(4.dp))
                 SwitchRow("Hide balances (••••)", hide) { p.setHide(it) }
-                SwitchInfoRow("Negative as (₹…)", "Off shows −₹…; positive amounts stay unmarked.", parens) { p.setParenNegatives(it) }
-                SwitchRow("Daily safe-to-spend", showDaily) { p.setShowDailyCard(it) }
+                CapInfo("Negative amount style", "Positive amounts are never marked with a plus sign.", color = L.text)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("−₹1,250", !parens) { p.setParenNegatives(false) }
+                    Chip("(₹1,250)", parens) { p.setParenNegatives(true) }
+                }
+                CapInfo("Daily safe-to-spend", "A small guide on Ledger. It never changes your data.", color = L.text)
+                SwitchRow("Show daily card", showDaily) { p.setShowDailyCard(it) }
                 SwitchRow("Haptic feedback", haptics) { p.setHaptics(it) }
             }
         }
@@ -234,17 +262,17 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
     val live by p.liveDetect.collectAsState()
     val cd by p.cooldownSec.collectAsState()
     val delay by p.delaySec.collectAsState()
-    val sel by p.apps.collectAsState()
-    val allAccs by vm.accounts.collectAsState()
+    val links by p.appAccounts.collectAsState()
+    val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
+    var editingPkg by remember { mutableStateOf<String?>(null) }
     var installed by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var browse by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     LaunchedEffect(Unit) { installed = withContext(Dispatchers.IO) { loadLaunchables(ctx) } }
     val usageOk = remember(tick) { Perms.usage(ctx) }
-    val suggested = remember(installed, sel) { installed.filter { looksLikePayment(it.first, it.second) && it.second !in sel }.take(6) }
-    val accOptions = listOf("No account" to 0L) + accs.map { it.name to it.id }
+    val suggested = remember(installed, links) { installed.filter { looksLikePayment(it.first, it.second) && it.second !in links }.take(6) }
 
     SubPage("Payment reminders", onBack) {
         item {
@@ -275,25 +303,26 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
         }
         item { Cap("Apps I pay with", Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp), color = L.text) }
         item {
-            if (sel.isEmpty()) Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
+            if (links.isEmpty()) Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
             else Panel(Modifier.padding(horizontal = 16.dp)) {
-                sel.keys.toList().forEachIndexed { i, pkg ->
+                val pkgs = links.keys.toList().sorted()
+                pkgs.forEachIndexed { i, pkg ->
                     val label = remember(pkg) { Perms.label(ctx, pkg) }
-                    val id = sel[pkg] ?: 0L
+                    val names = links[pkg].orEmpty().mapNotNull { id -> accs.firstOrNull { it.id == id }?.name }
                     Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIcon(pkg, 42.dp)
                         Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f)) {
+                        Column(Modifier.weight(1f).clickable { editingPkg = pkg }) {
                             Text(label, color = L.text, fontSize = 15.sp, maxLines = 1)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("Pays from ", color = L.muted, fontSize = 12.sp)
-                                Picker("", accOptions.firstOrNull { it.second == id }?.first ?: "No account", accOptions, { p.setApp(pkg, it) }, Modifier.width(150.dp))
-                            }
+                            Text(
+                                if (names.isEmpty()) "No account · tap to choose" else "Pays from ${names.joinToString(", ")}",
+                                color = if (names.isEmpty()) L.muted else L.accent, fontSize = 12.sp, maxLines = 2
+                            )
                         }
-                        Icon(androidx.compose.material.icons.Icons.Rounded.Close, "Remove", tint = L.muted,
+                        Icon(Icons.Rounded.Close, "Remove", tint = L.muted,
                             modifier = Modifier.size(22.dp).clickable { p.setApp(pkg, null); MonitorController.sync(ctx) })
                     }
-                    if (i < sel.size - 1) Hairline(Modifier.padding(start = 72.dp))
+                    if (i < pkgs.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                 }
             }
         }
@@ -328,7 +357,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
             Column(Modifier.padding(horizontal = 24.dp)) { Cap("Add an app", color = L.text); Spacer(Modifier.height(8.dp)); Field("Search", q, { q = it }, autoFocus = true) }
             LazyColumn(Modifier.heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
                 lazyItems(shown, key = { it.second }) { (label, pkg) ->
-                    val on = sel.containsKey(pkg)
+                    val on = links.containsKey(pkg)
                     Row(Modifier.fillMaxWidth().clickable {
                         p.setApp(pkg, if (on) null else defaultAccount(label, accs)); MonitorController.sync(ctx)
                     }.padding(24.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -337,6 +366,33 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
                         Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = L.accent, checkmarkColor = L.onAccent, uncheckedColor = L.muted))
                     }
                 }
+            }
+        }
+    }
+
+    editingPkg?.let { pkg ->
+        val label = remember(pkg) { Perms.label(ctx, pkg) }
+        ModalBottomSheet(onDismissRequest = { editingPkg = null }, containerColor = L.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
+            Column(Modifier.padding(horizontal = 24.dp)) {
+                Cap("Accounts for $label", color = L.text)
+                Text("Pick every account this app can pay from.", color = L.muted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                if (accs.isEmpty()) Text("Add an account first.", color = L.muted, fontSize = 13.sp)
+                LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    items(accs, key = { it.id }) { a ->
+                        val on = links[pkg].orEmpty().contains(a.id)
+                        Row(Modifier.fillMaxWidth().clickable {
+                            p.toggleAppAccount(pkg, a.id); MonitorController.sync(ctx)
+                        }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(a.name, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = L.accent, checkmarkColor = L.onAccent, uncheckedColor = L.muted))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                MonoButton("Done", { editingPkg = null })
+                Spacer(Modifier.height(24.dp))
             }
         }
     }
@@ -422,13 +478,27 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
                         Text(c.name, color = if (c.hidden) L.muted else L.text, fontSize = 15.sp, maxLines = 1)
                         Cap(if (c.hidden) "${c.kind} · hidden" else c.kind, color = L.muted)
                     }
-                    Cap("NAME", Modifier.clickable { renaming = c }.padding(7.dp, 8.dp))
-                    Cap("ICON", Modifier.clickable { iconFor = c }.padding(7.dp, 8.dp))
-                    Cap(
-                        if (c.hidden) "SHOW" else "HIDE",
-                        Modifier.clickable { vm.setHeadHidden(c, !c.hidden, onMsg) }.padding(7.dp, 8.dp)
-                    )
-                    Cap("DEL", Modifier.clickable { deleting = c }.padding(7.dp, 8.dp), color = L.red)
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface).clickable { renaming = c },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Edit, "Rename head", tint = L.muted, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface).clickable { iconFor = c },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Star, "Change icon", tint = L.muted, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface)
+                        .clickable { vm.setHeadHidden(c, !c.hidden, onMsg) }, contentAlignment = Alignment.Center) {
+                        Icon(if (c.hidden) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = if (c.hidden) "Show head" else "Hide head",
+                            tint = L.muted, modifier = Modifier.size(17.dp))
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    Box(Modifier.size(34.dp).clip(CircleShape).background(L.surface).clickable { deleting = c },
+                        contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Delete, "Delete head", tint = L.red, modifier = Modifier.size(17.dp))
+                    }
                 }
                 Hairline(Modifier.padding(start = 52.dp))
             }
@@ -510,27 +580,171 @@ private fun HeadIconDialog(c: Category, onPick: (String) -> Unit, onDismiss: () 
 }
 
 @Composable
+private fun EntryFormPage(vm: MainViewModel, onBack: () -> Unit) {
+    val layout by vm.prefs.entryLayout.collectAsState()
+    SubPage("Entry form layout", onBack) {
+        item {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                CapInfo("Your entry sheet", "Drag ≡ to reorder. Show keeps a field on the main sheet, More hides it under “More details”, and Hide removes it. Amount always stays visible.", color = L.text)
+                MonoButton("Reset to default order", { vm.prefs.resetEntryLayout() }, filled = false)
+            }
+            Hairline()
+        }
+        items(layout.order, key = { "f$it" }) { key ->
+            val placement = layout.modes[key] ?: EntryPlacement.SHOW
+            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(34.dp, 52.dp).clip(RoundedCornerShape(10.dp)).background(L.surface)
+                        .pointerInput(key, layout.order) {
+                            var total = 0f
+                            detectDragGestures(
+                                onDragEnd = {
+                                    val steps = (total / 58.dp.toPx()).roundToInt()
+                                    total = 0f
+                                    if (steps != 0) vm.prefs.setEntryLayout(EntryForm.move(layout, key, steps))
+                                },
+                                onDragCancel = { total = 0f }
+                            ) { change, drag -> change.consume(); total += drag.y }
+                        },
+                    contentAlignment = Alignment.Center
+                ) { Cap("≡", color = L.muted) }
+                Spacer(Modifier.width(8.dp))
+                Text(EntryForm.label(key), color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                if (key == EntryForm.AMOUNT) Cap("Always", color = L.accent)
+                else SegmentedChoice(
+                    labels = listOf("Show", "More", "Hide"),
+                    selected = when (placement) { EntryPlacement.SHOW -> 0; EntryPlacement.MORE -> 1; EntryPlacement.HIDE -> 2 },
+                    onSelect = { i ->
+                        vm.prefs.setEntryLayout(EntryForm.place(layout, key,
+                            when (i) { 1 -> EntryPlacement.MORE; 2 -> EntryPlacement.HIDE; else -> EntryPlacement.SHOW }))
+                    },
+                    compact = true
+                )
+            }
+            Hairline(Modifier.padding(start = 62.dp))
+        }
+    }
+}
+
+@Composable
 private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
     val recs by vm.recurring.collectAsState()
-    val allAccs by vm.accounts.collectAsState()
+    val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
     val names = remember(accs) { accs.associate { it.id to it.name } }
+    var pausing by remember { mutableStateOf<Recurring?>(null) }
+    var resuming by remember { mutableStateOf<Recurring?>(null) }
     SubPage("Repeating transactions", onBack) {
         if (recs.isEmpty()) item {
             Text("Nothing repeating. When adding a transaction, open “More details” → Repeat.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
         }
         items(recs, key = { "r${it.id}" }) { r ->
+            val paused = r.pausedUntil > today()
             Column {
                 Row(Modifier.fillMaxWidth().padding(24.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(r.merchant.ifBlank { r.category }, color = L.text, fontSize = 15.sp)
-                        Num("${inr(r.amount)} · ${r.freq.lowercase()} · ${names[r.accountId] ?: "?"} · next ${dayLabel(r.nextDue)}", size = 12.sp, color = L.muted)
+                        Num(
+                            "${inr(r.amount)} · ${r.freq.lowercase()} · ${names[r.accountId] ?: "?"} · next ${dayLabel(r.nextDue)}" +
+                                if (paused) " · paused until ${shortDate(r.pausedUntil)}" else "",
+                            size = 12.sp, color = if (paused) L.accent else L.muted
+                        )
                     }
-                    Cap("Stop", Modifier.clickable { vm.deleteRecurring(r.id) }.padding(8.dp), color = L.red)
+                    Spacer(Modifier.width(10.dp))
+                    Icon(
+                        if (paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
+                        contentDescription = if (paused) "Resume repeat" else "Pause repeat",
+                        tint = if (paused) L.accent else L.muted,
+                        modifier = Modifier.size(20.dp).clickable {
+                            if (paused) resuming = r else pausing = r
+                        }
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Icon(Icons.Rounded.Delete, contentDescription = "Stop repeat", tint = L.red,
+                        modifier = Modifier.size(18.dp).clickable { vm.deleteRecurring(r.id) })
                 }
                 Hairline()
             }
         }
+    }
+    pausing?.let { r ->
+        var days by remember(r.id) { mutableStateOf("30") }
+        val custom = days.toLongOrNull()?.takeIf { it in 1..3650 }
+        val now = LocalDate.now()
+        AlertDialog(
+            onDismissRequest = { pausing = null }, containerColor = L.surface,
+            shape = RoundedCornerShape(18.dp),
+            title = { Text("Pause ${r.merchant.ifBlank { r.category }}", color = L.text, fontSize = 17.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("Skipped dates never become ledger entries.", color = L.muted, fontSize = 13.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton({ vm.pauseRecurring(r.id, RecurringMath.restOfMonth(now)) { pausing = null } }) {
+                            Text("Rest of month")
+                        }
+                        TextButton({ vm.pauseRecurring(r.id, RecurringMath.monthsFrom(now, 1)) { pausing = null } }) {
+                            Text("One month")
+                        }
+                    }
+                    Field("Or pause for days", days, { days = it.filter { c -> c.isDigit() }.take(4) },
+                        kb = KeyboardType.Number)
+                    Text(
+                        custom?.let { "Resumes ${dayLabel(dayMillis(now.plusDays(it)))}" }
+                            ?: "Enter 1–3650 days.",
+                        color = L.muted, fontSize = 12.sp
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = custom != null, onClick = {
+                    if (custom != null) vm.pauseRecurring(r.id, dayMillis(now.plusDays(custom))) { pausing = null }
+                }) { Text("Pause", color = if (custom != null) L.accent else L.muted) }
+            },
+            dismissButton = { TextButton({ pausing = null }) { Text("Cancel") } }
+        )
+    }
+    resuming?.let { r ->
+        var choice by remember(r.id) { mutableIntStateOf(0) }
+        var custom by remember(r.id) { mutableStateOf(LocalDate.now().plusDays(1).toString()) }
+        val customDate = runCatching { LocalDate.parse(custom) }.getOrNull()
+        val chosenDue = when (choice) {
+            0 -> today()
+            1 -> r.nextDue
+            else -> customDate?.let { dayMillis(it) }
+        }
+        AlertDialog(
+            onDismissRequest = { resuming = null }, containerColor = L.surface,
+            shape = RoundedCornerShape(18.dp),
+            title = { Text("Resume ${r.merchant.ifBlank { r.category }}", color = L.text, fontSize = 17.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Choose when the next repeat should appear.", color = L.muted, fontSize = 13.sp)
+                    listOf(
+                        0 to "Today",
+                        1 to "Original next date (${shortDate(r.nextDue)})",
+                        2 to "Custom date"
+                    ).forEach { (index, label) ->
+                        Row(Modifier.fillMaxWidth().clickable { choice = index },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            RadioButton(selected = choice == index, onClick = { choice = index })
+                            Text(label, color = L.text, fontSize = 14.sp)
+                        }
+                    }
+                    if (choice == 2) {
+                        Field("Date (YYYY-MM-DD)", custom,
+                            { custom = it.filter { c -> c.isDigit() || c == '-' }.take(10) },
+                            kb = KeyboardType.Text)
+                        if (customDate == null) Text("Enter a valid date.", color = L.red, fontSize = 12.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = chosenDue != null, onClick = {
+                    if (chosenDue != null) vm.resumeRecurring(r.id, chosenDue) { resuming = null }
+                }) { Text("Resume", color = if (chosenDue != null) L.accent else L.muted) }
+            },
+            dismissButton = { TextButton({ resuming = null }) { Text("Cancel") } }
+        )
     }
 }
 
@@ -696,7 +910,16 @@ private fun RecycleBinPage(
     SubPage("Recycle bin", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CapInfo("Deleted transactions", "Swiped or account-removed entries stay here until restored or deleted forever. The bin stays on this phone.", color = L.text)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CapInfo("Deleted transactions", "Swiped or account-removed entries stay here for 30 days, then clear automatically on this phone.",
+                        Modifier.weight(1f), color = L.text)
+                    if (deleted.isNotEmpty()) Cap("Delete all forever",
+                        Modifier.clickable {
+                            onConfirm("Delete everything in the recycle bin forever? This cannot be undone.") {
+                                vm.deleteAllDeletedForever { n -> onMsg("$n deleted forever") }
+                            }
+                        }.padding(8.dp), color = L.red)
+                }
             }
             Hairline()
         }
@@ -740,31 +963,94 @@ private fun RecycleBinPage(
     }
 }
 
+private fun historyLabel(h: ChangeHistory): String = when (h.entity) {
+    "TXN" -> when (h.action) {
+        "EDIT" -> "Transaction edited"
+        "DELETE" -> "Transaction deleted"
+        "RESTORE" -> "Transaction restored"
+        "DELETE_FOREVER" -> "Deleted forever"
+        "RECYCLE_PRUNED" -> "Recycle bin cleaned"
+        "MERGED_CLEARED" -> "Old split rows merged"
+        "PERSON_DETACH" -> "Person link removed"
+        else -> "Transaction changed"
+    }
+    "ACCOUNT" -> if (h.action == "BALANCE_ADJUST") "Balance adjusted" else "Account archived"
+    "HEAD" -> "Head renamed"
+    "PERSON" -> when (h.action) { "CREATE" -> "Person added"; "DELETE" -> "Person removed"; else -> "Person edited" }
+    "GROUP" -> if (h.action == "CREATE") "Occasion added" else "Occasion removed"
+    "GROUP_DEBT" -> "Shared expense settled"
+    "TRIP" -> when (h.action) { "CREATE" -> "Event added"; "EDIT" -> "Event edited"; "ARCHIVE" -> "Event archived"; "RESTORE" -> "Event restored"; "DELETE" -> "Event removed"; else -> "Event expense" }
+    "TRIP_DEBT" -> if (h.action == "PARTIAL") "Event expense part-paid" else "Event expense settled"
+    else -> h.action.replace("_", " ")
+}
+
+private fun historySummary(h: ChangeHistory): String {
+    val o = runCatching { JSONObject(h.payload) }.getOrNull() ?: return h.payload.take(140)
+    fun text(key: String) = o.optString(key, "").takeIf { it.isNotBlank() && it != "null" }
+    fun money(key: String) = o.optDouble(key, Double.NaN).takeIf { it.isFinite() }?.let { inr(it) }
+    var name: String? = null
+    for (key in listOf("merchant", "name", "title", "category")) {
+        val found = text(key)
+        if (found != null) { name = found; break }
+    }
+    val amount = money("amount") ?: money("paid")
+    return when {
+        h.entity == "ACCOUNT" && h.action == "BALANCE_ADJUST" ->
+            "From ${money("from") ?: "?"} to ${money("to") ?: "?"}"
+        h.entity == "HEAD" -> "From ${text("from") ?: "?"} to ${text("to") ?: "?"}"
+        h.entity == "GROUP" -> listOfNotNull(name, amount?.let { "Total $it" }).joinToString(" · ")
+        h.entity == "PERSON" -> name ?: ""
+        h.entity == "TRIP" -> listOfNotNull(name, amount?.let { "Expense $it" }).joinToString(" · ")
+        h.entity.startsWith("TRIP_DEBT") || h.entity.startsWith("GROUP_DEBT") ->
+            amount?.let { "Amount $it" } ?: ""
+        amount != null -> listOfNotNull(name, amount, text("category")?.let { "under $it" }).joinToString(" · ")
+        name != null -> name
+        h.payload.isBlank() -> "No saved details"
+        else -> h.payload.take(140)
+    }
+}
+
 @Composable
 private fun ChangeHistoryPage(vm: MainViewModel, onBack: () -> Unit) {
     val history by vm.changeHistory.collectAsState()
+    var filter by rememberSaveable { mutableIntStateOf(0) }
+    val filtered = remember(history, filter) {
+        when (filter) {
+            1 -> history.filter { it.entity == "TXN" }
+            2 -> history.filter { it.entity == "PERSON" || it.entity.startsWith("GROUP") || it.entity.startsWith("TRIP") }
+            else -> history
+        }
+    }
+    val groups = remember(filtered) {
+        filtered.groupBy { startOfDay(it.changedAt) }.toList().sortedByDescending { it.first }
+    }
     SubPage("Change history", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CapInfo("Recent local changes", "Edits, deletions and restores with their earlier values. The log stays on this phone.", color = L.text)
+                SegmentedChoice(listOf("All", "Entries", "People & events"), filter) { filter = it }
             }
             Hairline()
         }
-        if (history.isEmpty()) item {
+        if (filtered.isEmpty()) item {
             Text("No changes recorded yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp))
         }
-        items(history, key = { "h${it.id}" }) { h ->
-            val whenText = Instant.ofEpochMilli(h.changedAt).atZone(ZoneId.systemDefault())
-                .format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH))
-            Column {
-                Row(Modifier.fillMaxWidth().padding(24.dp, 11.dp), verticalAlignment = Alignment.CenterVertically) {
+        groups.forEach { (day, list) ->
+            item(key = "hd$day") {
+                Cap(dayLabel(day), Modifier.padding(24.dp, 14.dp, 24.dp, 6.dp), color = L.text)
+            }
+            items(list, key = { "h${it.id}" }) { h ->
+                val whenText = Instant.ofEpochMilli(h.changedAt).atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+                Row(Modifier.fillMaxWidth().padding(24.dp, 8.dp), verticalAlignment = Alignment.Top) {
+                    Box(Modifier.size(7.dp).clip(CircleShape).background(L.accent).padding(top = 5.dp))
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(h.action.replace("_", " "), color = L.text, fontSize = 15.sp)
-                        Text("${h.entity} ${h.entityId} · $whenText", color = L.muted, fontSize = 12.sp)
+                        Text(historyLabel(h), color = L.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                        val detail = historySummary(h)
+                        if (detail.isNotBlank()) Text("Earlier: $detail", color = L.muted, fontSize = 12.sp, maxLines = 2)
+                        Text(whenText, color = L.muted, fontSize = 11.sp)
                     }
-                }
-                if (h.payload.isNotBlank()) {
-                    Text(h.payload.take(140), color = L.muted, fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 10.dp))
                 }
                 Hairline(Modifier.padding(start = 24.dp))
             }
@@ -818,7 +1104,7 @@ private fun AboutPage(onBack: () -> Unit) {
     SubPage("About", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("₹", fontSize = 56.sp, color = L.text, fontWeight = androidx.compose.ui.text.font.FontWeight.Light)
+                BrandMark(64.dp)
                 Text("Arthak", color = L.text, fontSize = 22.sp)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Num("Version ${BuildConfig.VERSION_NAME}" + if (BuildConfig.AUTOFILL) " · auto-fill build" else "", size = 13.sp, color = L.muted)

@@ -23,8 +23,8 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result {
         val c = applicationContext
         val p = AppPrefs.get(c)
-        val apps = p.apps.value
-        if (apps.isEmpty() || !Perms.usage(c)) return Result.success()
+        val links = p.appAccounts.value
+        if (links.isEmpty() || !Perms.usage(c)) return Result.success()
         val now = System.currentTimeMillis()
         val since = p.lastScan.value.takeIf { it > 0 } ?: (now - 15 * 60_000)
         p.setLastScan(now)
@@ -38,7 +38,7 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         while (ev.hasNextEvent()) {
             ev.getNextEvent(e)
             val pkg = e.packageName
-            if (pkg !in apps) continue
+            if (pkg !in links) continue
             when (e.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     val s = sessions[pkg]
@@ -56,7 +56,7 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
             if (dur < p.minDwellMs(pkg)) continue                                  // a glance, not a payment
             if (start - p.lastPrompt(pkg) < p.cooldownMs()) continue                // still inside the quiet period
             p.setPrompt(pkg, start)
-            dao.insertPending(Pending(time = start, pkg = pkg, label = Perms.label(c, pkg), accountId = apps[pkg] ?: 0L))
+            dao.insertPending(Pending(time = start, pkg = pkg, label = Perms.label(c, pkg), accountId = p.preferredAccount(pkg) ?: 0L))
             added++
         }
         if (added > 0) ReminderNotifier.summary(c, dao.pendingCount())

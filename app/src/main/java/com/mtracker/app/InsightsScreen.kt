@@ -67,8 +67,7 @@ private fun rangeText(lo: Long, hi: Long): String {
 @Composable
 fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val txns by vm.txns.collectAsState()
-    val accs by vm.accounts.collectAsState()
-    val marks by vm.dayMarks.collectAsState()
+    val accs by vm.orderedAccounts.collectAsState()
     var range by rememberSaveable { mutableIntStateOf(0) }
     var cFrom by rememberSaveable { mutableLongStateOf(0L) }
     var cTo by rememberSaveable { mutableLongStateOf(0L) }
@@ -95,8 +94,6 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             .map { it.key to it.value.sumOf { t -> t.myAmount } }.sortedByDescending { it.second }
     }
     val series = remember(txns, accs, lo, hi) { trendSeries(txns, accs.filter { !it.archived }, lo, hi) }
-    val spendByDay = remember(txns) { txns.filter { it.type == "EXPENSE" }.groupBy { it.date }.mapValues { e -> e.value.sumOf { it.myAmount } } }
-    val logged = remember(txns, marks) { txns.map { it.date }.toSet() + marks.map { it.date }.toSet() }
 
     val z = ZoneId.systemDefault()
     val startDate = Instant.ofEpochMilli(if (lo == 0L) (ex.minOfOrNull { it.date } ?: today()) else lo).atZone(z).toLocalDate()
@@ -104,13 +101,7 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val days = (ChronoUnit.DAYS.between(startDate, endDate) + 1).coerceAtLeast(1)
     val dailyAvg = total / days
     val biggestDay = ex.groupBy { it.date }.mapValues { e -> e.value.sumOf { it.myAmount } }.maxByOrNull { it.value }
-    var noSpendDays = 0
     var d = startDate
-    while (!d.isAfter(endDate) && ChronoUnit.DAYS.between(startDate, d) < 4000) {
-        val key = dayMillis(d)
-        if (key in logged && (spendByDay[key] ?: 0.0) <= 0.004) noSpendDays++
-        d = d.plusDays(1)
-    }
     val weekdayTotals = DoubleArray(7)
     ex.forEach { weekdayTotals[Instant.ofEpochMilli(it.date).atZone(z).toLocalDate().dayOfWeek.value - 1] += it.myAmount }
     val weekdayCounts = IntArray(7)
@@ -180,7 +171,8 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                         modifier = Modifier.weight(1f)
                     )
                     InsightCard(
-                        "No-spend days", noSpendDays.toString(), "Days you logged with zero spend",
+                        "Top merchant", merchants.firstOrNull()?.first ?: "—",
+                        merchants.firstOrNull()?.let { inr(it.second) } ?: "No data",
                         rangeText(lo, minOf(hi, System.currentTimeMillis())),
                         modifier = Modifier.weight(1f)
                     )
@@ -417,7 +409,7 @@ fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (String,
 @Composable
 fun PeriodSheet(label: String, from: Long, to: Long, vm: MainViewModel, onDismiss: () -> Unit) {
     val txns by vm.txns.collectAsState()
-    val accs by vm.accounts.collectAsState()
+    val accs by vm.orderedAccounts.collectAsState()
     val people by vm.peopleNames.collectAsState()
     val names = remember(accs) { accs.associate { it.id to it.name } }
     val list = txns.filter { it.date >= from && it.date < to }

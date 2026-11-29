@@ -1,21 +1,23 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <!-- One rising A stroke; its right leg becomes the rupee stem. -->
+    <!-- Scaled from the approved 512px mark: stepped depth stays grey, never a gradient. -->
     <path
-        android:pathData="M26,82 C38,62 50,38 58,26 C64,19 72,23 72,34 L72,82"
+        android:pathData="M22.8,85.6 C37.1,61.2 48.9,35.9 61.6,25.7 C69.2,19.8 75.1,24.5 75.1,35.4 L75.1,85.6"
+        android:strokeColor="#343936" android:strokeWidth="8.9"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path
+        android:pathData="M22.8,83.5 C37.1,59.1 48.9,33.8 61.6,23.6 C69.2,17.7 75.1,22.4 75.1,33.3 L75.1,83.5"
         android:strokeColor="#EDEFEC" android:strokeWidth="8"
         android:strokeLineCap="round" android:strokeLineJoin="round" />
-    <!-- The rupee's two bars double as the A crossbar. -->
     <path
-        android:pathData="M44,44 H82"
-        android:strokeColor="#9AA09C" android:strokeWidth="3.6"
+        android:pathData="M45.1,43.5 H83.1"
+        android:strokeColor="#9AA09C" android:strokeWidth="3.8"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M39,55 H82"
-        android:strokeColor="#C7CDC8" android:strokeWidth="4"
+        android:pathData="M39.7,55.3 H83.1"
+        android:strokeColor="#C7CDC8" android:strokeWidth="4.2"
         android:strokeLineCap="round" />
-    <!-- Single point of evidence at the turn. -->
     <path
-        android:pathData="M55.6,26 A2.4,2.4 0 1,0 60.4,26 A2.4,2.4 0 1,0 55.6,26 Z"
+        android:pathData="M59.3,23.6 A2.3,2.3 0 1,0 63.9,23.6 A2.3,2.3 0 1,0 59.3,23.6 Z"
         android:fillColor="#EDEFEC" />
 </vector>

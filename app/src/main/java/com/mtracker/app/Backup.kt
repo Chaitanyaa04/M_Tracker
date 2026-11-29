@@ -168,7 +168,7 @@ object BackupManager {
                 a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
                     .put("note", it.note).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
                     .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget)
-                    .put("freq", it.freq).put("nextDue", it.nextDue))
+                    .put("freq", it.freq).put("nextDue", it.nextDue).put("pausedUntil", it.pausedUntil))
             } })
             put("pending", JSONArray().also { a -> pendings.forEach {
                 a.put(JSONObject().put("id", it.id).put("time", it.time).put("pkg", it.pkg).put("label", it.label)
@@ -356,8 +356,10 @@ object BackupManager {
             if (toId != null) require(toId in accountIds) { "Recurring transfer references unknown account." }
             val nextDue = it.getLong("nextDue")
             require(nextDue in 946_684_800_000L..MAX_EPOCH_MS) { "Recurring nextDue out of valid range." }
+            val pausedUntil = it.optLong("pausedUntil", 0L)
+            require(pausedUntil == 0L || pausedUntil in 946_684_800_000L..MAX_EPOCH_MS) { "Recurring pause out of valid range." }
             Recurring(it.getLong("id"), type, amt, it.getString("merchant").take(120), it.getString("note").take(500),
-                HeadsMath.cleanName(it.getString("category")), accId, toId, it.getString("tag").take(60), it.getBoolean("exclude"), freq, nextDue)
+                HeadsMath.cleanName(it.getString("category")), accId, toId, it.getString("tag").take(60), it.getBoolean("exclude"), freq, nextDue, pausedUntil)
         }
 
         val pending = (0 until pendingArr.length()).map { pendingArr.getJSONObject(it) }.map {

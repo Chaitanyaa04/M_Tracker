@@ -103,6 +103,12 @@ private object LocalKeyWrap {
     }.getOrNull()
 }
 
+/** Manual account order; ids not listed here (new accounts) stay at the end. */
+fun List<Account>.inDisplayOrder(order: List<Long>): List<Account> {
+    val byId = associateBy { it.id }
+    return order.mapNotNull(byId::get) + filter { it.id !in order }
+}
+
 /** Local settings (SharedPreferences). apps maps packageName -> default accountId (0 = none). */
 class AppPrefs private constructor(c: Context) {
     private val sp = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -130,7 +136,15 @@ class AppPrefs private constructor(c: Context) {
     val notifiedTag = MutableStateFlow(sp.getString("notifiedtag", "") ?: "")
     val defaultHeadsSeededV6 = MutableStateFlow(sp.getBoolean("headsseedv6", false))
     val showDailyCard = MutableStateFlow(sp.getBoolean("dailycard", false))   // off by default
+    val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread what is left
+    val budgetView = MutableStateFlow(if (sp.getString("budgetview", "DAY") == "MONTH") "MONTH" else "DAY")
+    val entryLayout = MutableStateFlow(EntryForm.decode(sp.getString("entryform", null)))
+    val accountOrder = MutableStateFlow(
+        (sp.getString("accountorder", null) ?: "").split(',').mapNotNull { it.toLongOrNull() }.distinct()
+    )
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
+    /** package -> every account it can pay from. Legacy single-account data is migrated on first read. */
+    val appAccounts = MutableStateFlow(loadAppAccounts())
 
     /** Per-install random secret used to verify internal notification PendingIntents arriving at exported MainActivity. */
     @Volatile private var intentTokenCache: String? = null
@@ -168,6 +182,16 @@ class AppPrefs private constructor(c: Context) {
     private fun load(): Map<String, Long> =
         (sp.getString("apps", "") ?: "").split(";").filter { it.contains("=") }
             .associate { val kv = it.split("="); kv[0] to (kv[1].toLongOrNull() ?: 0L) }
+
+    private fun loadAppAccounts(): Map<String, Set<Long>> {
+        val stored = sp.getString("app_accounts", null)
+        if (stored != null) return AppLinks.decode(stored)
+        val migrated = load().mapNotNull { (pkg, id) ->
+            if (id > 0L) pkg to setOf(id) else null
+        }.toMap()
+        sp.edit().putString("app_accounts", AppLinks.encode(migrated)).apply()
+        return migrated
+    }
 
     fun setTheme(v: String) { theme.value = v; sp.edit().putString("theme", v).apply() }
     fun setDelay(v: Int) { delaySec.value = v; sp.edit().putInt("delay", v).apply() }
@@ -235,6 +259,22 @@ class AppPrefs private constructor(c: Context) {
     fun setNotifiedTag(v: String) { notifiedTag.value = v; sp.edit().putString("notifiedtag", v).apply() }
     fun setDefaultHeadsSeededV6(v: Boolean) { defaultHeadsSeededV6.value = v; sp.edit().putBoolean("headsseedv6", v).apply() }
     fun setShowDailyCard(v: Boolean) { showDailyCard.value = v; sp.edit().putBoolean("dailycard", v).apply() }
+    fun setAdjustedDaily(v: Boolean) { adjustedDaily.value = v; sp.edit().putBoolean("adjustdaily", v).apply() }
+    fun setBudgetView(v: String) {
+        val value = if (v == "MONTH") "MONTH" else "DAY"
+        budgetView.value = value
+        sp.edit().putString("budgetview", value).apply()
+    }
+    fun setEntryLayout(v: EntryLayout) {
+        entryLayout.value = v
+        sp.edit().putString("entryform", EntryForm.encode(v)).apply()
+    }
+    fun resetEntryLayout() = setEntryLayout(EntryLayout())
+    fun setAccountOrder(ids: List<Long>) {
+        val clean = ids.distinct().filter { it > 0L }
+        accountOrder.value = clean
+        sp.edit().putString("accountorder", clean.joinToString(",")).apply()
+    }
     fun setParenNegatives(v: Boolean) { parenNegatives.value = v; sp.edit().putBoolean("negparen", v).apply() }
     /** Every "Wrong call" makes that app need a longer visit before we ask again. */
     fun wrongCount(pkg: String): Int = (sp.getString("wrong", "") ?: "").split(";").firstOrNull { it.startsWith("$pkg=") }?.substringAfter("=")?.toIntOrNull() ?: 0
@@ -244,12 +284,37 @@ class AppPrefs private constructor(c: Context) {
         sp.edit().putString("wrong", m.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
     }
     fun minDwellMs(pkg: String): Long = minOf(90_000L, 15_000L + wrongCount(pkg) * 10_000L)
-    fun setApp(pkg: String, accountId: Long?) {
-        val m = apps.value.toMutableMap()
-        if (accountId == null) m.remove(pkg) else m[pkg] = accountId
-        apps.value = m
-        sp.edit().putString("apps", m.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    fun setAppAccounts(pkg: String, ids: Set<Long>) {
+        val clean = ids.filter { it > 0L }.distinct().toSet()
+        val all = appAccounts.value.toMutableMap()
+        if (clean.isEmpty()) all.remove(pkg) else all[pkg] = clean
+        appAccounts.value = all
+        sp.edit().putString("app_accounts", AppLinks.encode(all)).apply()
+
+        // Keep the old key in sync so an older build or a rollback still sees a valid app.
+        val legacy = apps.value.toMutableMap()
+        if (clean.isEmpty()) legacy.remove(pkg) else legacy[pkg] = clean.minOrNull() ?: 0L
+        apps.value = legacy
+        sp.edit().putString("apps", legacy.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
     }
+
+    fun toggleAppAccount(pkg: String, accountId: Long) {
+        val current = appAccounts.value[pkg].orEmpty()
+        setAppAccounts(pkg, if (accountId in current) current - accountId else current + accountId)
+    }
+
+    fun appsForAccount(accountId: Long): Set<String> =
+        appAccounts.value.filter { (_, ids) -> accountId in ids }.keys
+
+    /** First linked account in the user's saved order; the sheet still lets them change it. */
+    fun preferredAccount(pkg: String): Long? {
+        val ids = appAccounts.value[pkg].orEmpty()
+        return accountOrder.value.firstOrNull { it in ids } ?: ids.minOrNull()
+    }
+
+    /** Legacy entry point: adding an app still starts with one sensible account. */
+    fun setApp(pkg: String, accountId: Long?) =
+        setAppAccounts(pkg, accountId?.takeIf { it > 0L }?.let { setOf(it) } ?: emptySet())
 
     companion object {
         @Volatile private var i: AppPrefs? = null
@@ -290,7 +355,7 @@ object MonitorController {
      *  Instant mode (opt-in): foreground service with a small status notification. */
     fun sync(c: Context) {
         val p = AppPrefs.get(c)
-        val have = p.apps.value.isNotEmpty() && Perms.usage(c)
+        val have = p.appAccounts.value.isNotEmpty() && Perms.usage(c)
         val live = have && p.liveDetect.value
         val i = Intent(c, AppLaunchMonitorService::class.java)
         try {

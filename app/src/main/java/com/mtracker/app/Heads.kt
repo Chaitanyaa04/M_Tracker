@@ -16,6 +16,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocalLaundryService
 import androidx.compose.material.icons.rounded.WaterDrop
@@ -184,11 +186,17 @@ fun cardColor(i: Int): Color = CARD_COLORS[((i % CARD_COLORS.size) + CARD_COLORS
 val LocalHeadIcons = compositionLocalOf<Map<String, String>> { emptyMap() }
 
 @Composable
-fun HeadTile(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, stored: String? = null) {
+fun HeadTile(
+    name: String, size: Dp = 40.dp, modifier: Modifier = Modifier,
+    stored: String? = null, emphasized: Boolean = false
+) {
     val key = (stored ?: LocalHeadIcons.current[name])?.takeIf { it in HEAD_ICON_MAP } ?: guessIconKey(name)
-    val col = headColor(name, L.dark)
+    // Each head keeps its own hue even when selected; selection only brightens it.
+    val own = headColor(name, L.dark)
+    val col = if (emphasized) lerp(own, L.text, 0.45f) else own
     Box(
-        modifier.size(size).clip(RoundedCornerShape(size * 0.32f)).background(col.copy(alpha = 0.24f)),
+        modifier.size(size).clip(RoundedCornerShape(size * 0.32f))
+            .background(col.copy(alpha = if (emphasized) 0.36f else 0.24f)),
         contentAlignment = Alignment.Center
     ) {
         Icon(HEAD_ICON_MAP.getValue(key), contentDescription = null, tint = col, modifier = Modifier.size(size * 0.55f))
@@ -200,18 +208,21 @@ fun HeadTile(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, stor
 fun HeadChoice(name: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.clip(shape)
-            .background(if (selected) L.accent.copy(alpha = 0.14f) else Color.Transparent)
-            .border(1.dp, if (selected) L.accent.copy(alpha = 0.7f) else Color.Transparent, shape)
-            .clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier.clip(shape).clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        HeadTile(name, 52.dp, emphasized = selected)
+        Spacer(Modifier.height(3.dp))
         Box(
-            Modifier.then(if (selected) Modifier.border(2.dp, L.accent, RoundedCornerShape(18.dp)) else Modifier).padding(3.dp)
-        ) { HeadTile(name, 52.dp) }
-        Spacer(Modifier.height(4.dp))
+            Modifier.width(18.dp).height(3.dp).clip(CircleShape)
+                .background(headColor(name, L.dark).copy(alpha = if (selected) 1f else 0.5f))
+        )
+        Spacer(Modifier.height(2.dp))
         Text(
-            name, color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
+            name,
+            color = if (selected) L.text else L.muted,
+            fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)
         )
     }
@@ -230,12 +241,15 @@ fun PinnedMore(onMore: () -> Unit, height: Dp = 48.dp) {
     }
 }
 
-/** Your four regular heads, then the pinned "..." control. Nothing is preselected. */
+/** A scrollable strip of up to 15 heads, plus a pinned "..." for the full tray. */
 @Composable
-fun HeadStrip(names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit) {
+fun HeadStrip(
+    names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit,
+    limit: Int = 15
+) {
     Row(verticalAlignment = Alignment.Top) {
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            names.take(4).forEach { n -> HeadChoice(n, n == selected, Modifier.width(66.dp)) { onPick(n) } }
+            names.take(limit).forEach { n -> HeadChoice(n, n == selected, Modifier.width(66.dp)) { onPick(n) } }
         }
         Box(Modifier.padding(top = 12.dp)) { PinnedMore(onMore, 52.dp) }
     }
@@ -295,7 +309,7 @@ fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Un
     }
 }
 
-/** Small icon + label switch used before heads and inside the entry sheet. */
+/** Direction-first type switch: red out, green in, neutral move. Only the chosen tab is filled. */
 @Composable
 fun EntryTypeSwitch(
     selected: String,
@@ -303,25 +317,35 @@ fun EntryTypeSwitch(
     modifier: Modifier = Modifier,
     showTransfer: Boolean = true
 ) {
-    val shape = RoundedCornerShape(12.dp)
-    Row(modifier.clip(shape).background(L.bg).border(1.dp, L.border, shape).padding(3.dp)) {
+    val outer = RoundedCornerShape(12.dp)
+    val tabShape = RoundedCornerShape(9.dp)
+    Row(modifier.clip(outer).background(L.bg).border(1.dp, L.border, outer).padding(3.dp)) {
         listOf(
-            Triple("EXPENSE", "Expense", Icons.Rounded.Receipt),
-            Triple("INCOME", "Income", Icons.Rounded.Payments),
+            Triple("EXPENSE", "Expense", Icons.Rounded.ArrowUpward),
+            Triple("INCOME", "Income", Icons.Rounded.ArrowDownward),
             Triple("TRANSFER", "Transfer", Icons.Rounded.SwapHoriz)
         ).filter { showTransfer || it.first != "TRANSFER" }.forEach { (key, label, icon) ->
             val on = selected == key
+            val tint = when (key) {
+                "EXPENSE" -> L.red
+                "INCOME" -> L.green
+                else -> L.muted
+            }
             Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(9.dp))
-                    .background(if (on) L.accent else Color.Transparent)
+                Modifier.weight(1f).clip(tabShape)
+                    .background(if (on) tint.copy(alpha = 0.20f) else Color.Transparent)
+                    .border(if (on) 1.dp else 0.dp, if (on) tint.copy(alpha = 0.65f) else Color.Transparent, tabShape)
                     .clickable { onSelect(key) }
                     .padding(horizontal = 4.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(icon, contentDescription = null, tint = if (on) L.onAccent else L.text, modifier = Modifier.size(14.dp))
+                Icon(icon, contentDescription = null, tint = tint,
+                    modifier = Modifier.size(if (on) 15.dp else 14.dp))
                 Spacer(Modifier.width(4.dp))
-                Text(label, color = if (on) L.onAccent else L.text, fontSize = 13.sp, maxLines = 1)
+                Text(label, color = if (on) tint else tint.copy(alpha = 0.82f),
+                    fontSize = 13.sp, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1)
             }
         }
     }

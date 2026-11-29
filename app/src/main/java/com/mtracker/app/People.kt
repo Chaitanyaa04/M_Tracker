@@ -125,7 +125,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val people by vm.persons.collectAsState()
     val bal by vm.personBalances.collectAsState()
     val txns by vm.txns.collectAsState()
-    val allAccs by vm.accounts.collectAsState()
+    val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
     val groups by vm.groups.collectAsState()
     val groupMembers by vm.groupMembers.collectAsState()

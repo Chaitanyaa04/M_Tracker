@@ -72,7 +72,9 @@ data class Recurring(
     val tag: String = "",
     val excludeFromBudget: Boolean = false,
     val freq: String,
-    val nextDue: Long
+    val nextDue: Long,
+    /** Inclusive pause end as local start-of-day millis; 0 means active. */
+    val pausedUntil: Long = 0L
 )
 
 /** kind: EXPENSE | INCOME */

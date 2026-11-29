@@ -37,6 +37,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -166,6 +168,15 @@ fun CapInfo(
     }
 }
 
+/** The approved A / rupee mark, tinted for every theme instead of a plain ₹ glyph. */
+@Composable
+fun BrandMark(size: Dp = 22.dp, modifier: Modifier = Modifier) {
+    Icon(
+        painterResource(R.drawable.ic_brand_mark), contentDescription = "Arthak",
+        tint = L.text, modifier = modifier.size(size)
+    )
+}
+
 @Composable
 fun Hairline(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.border))
@@ -216,6 +227,39 @@ fun Chip(t: String, selected: Boolean, onClick: () -> Unit) {
         Text(t, color = if (selected) L.onAccent else L.text, fontSize = 13.sp)
     }
 }
+
+/** One compact segmented control, shared by Budgets and Ledger so selections look and feel the same. */
+@Composable
+fun SegmentedChoice(
+    labels: List<String>, selected: Int, onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier, compact: Boolean = false
+) {
+    val shape = RoundedCornerShape(11.dp)
+    Row(modifier.clip(shape).background(L.bg).border(1.dp, L.border, shape)) {
+        labels.forEachIndexed { i, label ->
+            val active = i == selected
+            Box(
+                Modifier.clip(shape).background(if (active) L.accent else Color.Transparent)
+                    .tactile { onSelect(i) }
+                    .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp)
+            ) {
+                Text(
+                    label, color = if (active) L.onAccent else L.muted,
+                    fontSize = if (compact) 10.sp else 11.sp,
+                    fontWeight = if (active) FontWeight.Medium else FontWeight.Normal
+                )
+            }
+        }
+    }
+}
+
+/** Even splits the month; Adjusted re-spreads what is left after overspend. */
+@Composable
+fun DailyModeToggle(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
+    SegmentedChoice(
+        labels = listOf("Even", "Adjusted"), selected = if (adjusted) 1 else 0,
+        onSelect = { onChange(it == 1) }, modifier = modifier
+    )
 
 @Composable
 fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -303,6 +347,6 @@ fun AppIcon(pkg: String, size: androidx.compose.ui.unit.Dp = 40.dp) {
     }
     Box(Modifier.size(size).clip(RoundedCornerShape(size * 0.28f)).background(L.border), contentAlignment = Alignment.Center) {
         if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.fillMaxSize())
-        else Text("₹", color = L.muted, fontSize = 16.sp)
+        else BrandMark(size = size * 0.55f)
     }
 }

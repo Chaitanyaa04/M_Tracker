@@ -289,7 +289,7 @@ fun parseItems(json: String): Pair<List<LineItem>, List<Adj>> = try {
 
 fun itemCount(json: String): Int = if (json.isBlank()) 0 else parseItems(json).first.size
 
-private fun cleanAmount(s: String): String {
+fun cleanAmount(s: String): String {
     var dot = false
     val sb = StringBuilder()
     for (ch in s) if (ch.isDigit()) sb.append(ch) else if (ch == '.' && !dot) { dot = true; sb.append(ch) }
@@ -315,6 +315,91 @@ private fun Quiet(
             }
         }
     )
+}
+
+/** One calm row that opens a focused picker, matching the merchant and For rows. */
+@Composable
+private fun EntryChoiceRow(label: String, value: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).tactile(onClick).background(L.bg)
+        .border(1.dp, L.border, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Cap(label, color = L.muted)
+        Spacer(Modifier.height(4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, color = if (value == "Add a tag" || value == "Select") L.muted else L.text,
+                fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
+            Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AccountPickerSheet(
+    title: String, accounts: List<Account>, selectedId: Long,
+    onPick: (Long) -> Unit, onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
+            Cap(title, color = L.text)
+            Spacer(Modifier.height(8.dp))
+            accounts.forEach { a ->
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).tactile { onPick(a.id) }
+                        .background(if (a.id == selectedId) L.accent.copy(alpha = 0.14f) else L.bg)
+                        .border(1.dp, if (a.id == selectedId) L.accent.copy(alpha = 0.6f) else L.border, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HeadTile(a.name, 34.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(a.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                        Cap(if (a.type == "CARD") "Credit card" else a.type.lowercase().replaceFirstChar { it.uppercase() }, color = L.muted)
+                    }
+                    if (a.id == selectedId) Cap("Selected", color = L.accent)
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TagPickerSheet(
+    tags: List<String>, current: String, onPick: (String) -> Unit, onDismiss: () -> Unit
+) {
+    var q by remember { mutableStateOf("") }
+    var custom by remember { mutableStateOf("") }
+    val shown = tags.filter { it.contains(q.trim(), true) }.take(40)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
+            Cap("Tag", color = L.text)
+            Spacer(Modifier.height(8.dp))
+            Field("Search tags", q, { q = it }, autoFocus = true)
+            if (shown.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    shown.forEach { t -> Chip("#$t", t == current) { onPick(t) } }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) { Field("New tag", custom, { custom = it.replace("#", "") }) }
+                MonoButton("Use", { onPick(custom.trim().replace("#", "")) })
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
 }
 
 /** A bill breakdown: items first, then discounts/charges, then a live total. */
@@ -407,7 +492,8 @@ private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtot
 @Composable
 fun AddEditTransactionSheet(
     d: Draft, accounts: List<Account>, heads: List<Category>, usage: Map<String, Int>,
-    recents: List<Txn>, merchantNames: List<String>, lookup: (String) -> Txn?,
+    recents: List<Txn>, merchantNames: List<String>, allTags: List<String>, lookup: (String) -> Txn?,
+    layout: EntryLayout = EntryLayout(),
     people: List<Person>, groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
     lastTrip: () -> Txn?, places: () -> List<String>, routes: () -> List<Pair<String, String>>,
     onAddPerson: (String, (Long) -> Unit) -> Unit,
@@ -457,6 +543,8 @@ fun AddEditTransactionSheet(
     var showHeads by remember { mutableStateOf(false) }
     var showMerchants by remember { mutableStateOf(false) }
     var showFor by remember { mutableStateOf(false) }
+    var showTags by remember { mutableStateOf(false) }
+    var accountPicker by remember { mutableStateOf<String?>(null) }
     var showMore by remember { mutableStateOf(!isNew || d.type == "TRANSFER") }
     var groupFilter by remember { mutableLongStateOf(0L) }   // just narrows the people row; never saved as a head
     var catTouched by remember { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
@@ -479,10 +567,10 @@ fun AddEditTransactionSheet(
             compareByDescending<String> { usage["$kind|$it"] ?: 0 }.thenBy { order.indexOf(it).let { i -> if (i < 0) 999 else i } }
         )
     }
-    // Keep the chosen head visible and highlighted; only replace a quick head when needed.
-    val quick = if (category.isNotBlank() && category !in baseQuick.take(4)) {
-        (listOf(category) + baseQuick.take(3)).distinct()
-    } else baseQuick.take(4)
+    // Keep the chosen head visible among up to 15 scrollable heads, without losing the full tray.
+    val stripHeads = if (category.isNotBlank() && category !in baseQuick.take(15)) {
+        (listOf(category) + baseQuick.take(14)).distinct()
+    } else baseQuick
     fun accLabel(a: Account) = if (a.archived) "${a.name} (archived)" else a.name
     val accOptions = activeAccounts.map { accLabel(it) to it.id }
     val accName = { id: Long -> activeAccounts.firstOrNull { it.id == id }?.let { a -> accLabel(a) } ?: "Select" }
@@ -541,10 +629,261 @@ fun AddEditTransactionSheet(
         }
     }
 
+    fun placement(key: String): EntryPlacement =
+        layout.modes[key] ?: EntryForm.DEFAULT_MODES[key] ?: EntryPlacement.SHOW
+
+    // Each requested field is one self-contained block. The saved order/placement below
+    // decides where it lands, so customising the form never duplicates field logic.
+    val amountField: @Composable () -> Unit = {
+        Column {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cap(if (itemized) "Bill total" else "Amount"); Spacer(Modifier.weight(1f))
+                if (type == "EXPENSE") Row(
+                    Modifier.clip(RoundedCornerShape(10.dp)).clickable { itemized = !itemized }
+                        .background(if (itemized) L.accent else L.bg)
+                        .border(1.dp, L.border, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Receipt, null, tint = if (itemized) L.onAccent else L.text,
+                        modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (itemized) "Breakdown" else "Break down",
+                        color = if (itemized) L.onAccent else L.text, fontSize = 12.sp)
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(signText + "₹", color = signColor, fontSize = 38.sp, fontWeight = FontWeight.Light)
+                if (itemized) Num(fmtAmt(itemTotal), size = 44.sp, weight = FontWeight.Light)
+                else BasicTextField(
+                    amount, { amount = cleanAmount(it) }, singleLine = true,
+                    textStyle = TextStyle(color = L.text, fontSize = 44.sp,
+                        fontWeight = FontWeight.Light, fontFeatureSettings = "tnum"),
+                    cursorBrush = SolidColor(L.text),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        Box { if (amount.isEmpty()) Text("0", color = L.muted.copy(alpha = 0.5f),
+                            fontSize = 44.sp, fontWeight = FontWeight.Light); inner() }
+                    }
+                )
+            }
+            if (itemized) {
+                Spacer(Modifier.height(10.dp))
+                Receipt(items, adjs, subtotal, itemTotal)
+            }
+            Hairline()
+            val chips = if (isNew) recents.filter { it.type == type }.take(6) else emptyList()
+            if (chips.isNotEmpty() && amount.isEmpty() && !itemized) {
+                Spacer(Modifier.height(10.dp))
+                Cap("Recent", color = L.text)
+                Spacer(Modifier.height(8.dp))
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chips.forEach { t ->
+                        val n = itemCount(t.items)
+                        Chip(t.note.ifBlank { t.merchant } + " · " + fmtAmt(t.amount) +
+                            if (n > 0) " · $n items" else "", false) { fill(t) }
+                    }
+                }
+            }
+        }
+    }
+
+    val titleField: @Composable () -> Unit = { Field("Title", note, { note = it }) }
+
+    val headField: @Composable () -> Unit = {
+        if (type != "TRANSFER") {
+            val detailShape = RoundedCornerShape(18.dp)
+            Column(
+                Modifier.fillMaxWidth().clip(detailShape).background(L.surface)
+                    .border(1.dp, L.border, detailShape).padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    HeadTile(category.ifBlank { "Other" }, 38.dp,
+                        stored = if (category.isBlank()) "other" else null,
+                        emphasized = category.isNotBlank())
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        CapInfo("Head", "Each head has its own icon and colour. … opens every head.",
+                            color = L.text, required = true)
+                    }
+                    Cap("Change", Modifier.clickable { showHeads = true }.padding(8.dp), color = L.accent)
+                }
+                HeadStrip(stripHeads, category,
+                    onPick = { category = it; catTouched = true }, onMore = { showHeads = true })
+            }
+        }
+    }
+
+    val merchantField: @Composable () -> Unit = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            CapInfo("Merchant", "Search past names or add a new one. Optional.", color = L.text)
+            val ms = RoundedCornerShape(12.dp)
+            Row(
+                Modifier.fillMaxWidth().clip(ms).tactile { showMerchants = true }
+                    .background(L.bg).border(1.dp, L.border, ms).padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = L.muted,
+                    modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(10.dp))
+                Text(merchant.ifBlank { "Search or add merchant" },
+                    color = if (merchant.isBlank()) L.muted else L.text,
+                    fontSize = 16.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                if (merchant.isNotBlank()) Icon(Icons.Rounded.Close, "Clear merchant", tint = L.muted,
+                    modifier = Modifier.size(18.dp).clickable { onMerchant("") })
+                Spacer(Modifier.width(6.dp))
+                Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = L.muted,
+                    modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+
+    val accountField: @Composable () -> Unit = {
+        if (type != "TRANSFER") EntryChoiceRow("Account", accName(accId)) { accountPicker = "ACCOUNT" }
+        else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            EntryChoiceRow("From", accName(accId), Modifier.weight(1f)) { accountPicker = "FROM" }
+            EntryChoiceRow("To", accName(toId), Modifier.weight(1f)) { accountPicker = "TO" }
+        }
+    }
+
+    val forField: @Composable () -> Unit = {
+        if (type == "EXPENSE") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val forHint = when (forMode) {
+                    ForMode.ME -> "No one else is involved."
+                    ForMode.NOTE -> "Remember who was there. No dues are created."
+                    ForMode.OWES -> "Choose who shares this expense."
+                }
+                CapInfo("For", forHint, color = L.text)
+                // The premium For panel is deliberately kept exactly as it was approved.
+                ForSummaryRow(
+                    people = people, selected = peopleSel, groups = groups,
+                    groupFilter = groupFilter, trips = trips, tripId = tripId,
+                    yourShare = yourShare, noteOnly = noteOnly, onClick = { showFor = true }
+                )
+                if (peopleSel.isNotEmpty() && noteOnly) {
+                    CapInfo("Noted with", "Attached for your memory only. Nobody owes you.", color = L.text)
+                    Text(people.filter { it.id in peopleSel }.joinToString(", ") { it.name },
+                        color = L.accent, fontSize = 14.sp)
+                } else if (peopleSel.isNotEmpty()) {
+                    CapInfo("Shares", "What each person owes. 0 is allowed. Your share is the rest.", color = L.text)
+                    peopleSel.forEach { id ->
+                        val p = people.firstOrNull { it.id == id }
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(p?.name ?: "?", p?.photoUri ?: "", 26)
+                            Spacer(Modifier.width(10.dp))
+                            Text(p?.name ?: "Person", color = L.text, fontSize = 15.sp,
+                                modifier = Modifier.weight(1f), maxLines = 1)
+                            Quiet(shares[id] ?: fmtAmt(equalShare), { v ->
+                                shares = shares + (id to cleanAmount(v))
+                            }, "0", Modifier.width(96.dp), KeyboardType.Decimal, right = true)
+                        }
+                        Hairline()
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Chip("Equal split", false) { shares = peopleSel.associateWith { fmtAmt(equalShare) } }
+                        Num("You pay ${inr(yourShare.coerceAtLeast(0.0))}", size = 12.sp,
+                            color = if (yourShare < -0.005) L.red else L.muted)
+                    }
+                    if (splitError.isNotBlank()) Text(splitError, color = L.red, fontSize = 12.sp)
+                }
+                if (showTrip) {
+                    val last = remember { lastTrip() }
+                    val usual = remember { routes() }
+                    val known = remember { places() }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CapInfo("Route", "Optional travel detail for transport heads.", color = L.text)
+                        if (isNew && last != null && routeFrom.isBlank() && routeTo.isBlank()) {
+                            Text("Last: ${last.routeFrom} → ${last.routeTo}", color = L.muted, fontSize = 12.sp)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Chip("↩ Return trip", false) { routeFrom = last.routeTo; routeTo = last.routeFrom }
+                                Chip("→ Continuing from ${last.routeTo}", false) { routeFrom = last.routeTo; editingTo = true }
+                                Chip("Something new", false) { editingTo = false }
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Field("From", routeFrom, { routeFrom = it; editingTo = false }, Modifier.weight(1f))
+                            Field("To", routeTo, { routeTo = it; editingTo = true }, Modifier.weight(1f))
+                        }
+                        val typed = if (editingTo) routeTo else routeFrom
+                        val sugg = known.filter { typed.isNotBlank() && it.contains(typed.trim(), true) &&
+                            !it.equals(typed.trim(), true) }.take(5)
+                        if (sugg.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            sugg.forEach { p -> Chip(p, false) { if (editingTo) routeTo = p else routeFrom = p } }
+                        } else if (routeFrom.isBlank() && routeTo.isBlank() && usual.isNotEmpty()) {
+                            Cap("Usual routes", color = L.text)
+                            Row(Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                usual.forEach { (a, b) -> Chip("$a → $b", false) { routeFrom = a; routeTo = b } }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val tagField: @Composable () -> Unit = {
+        if (type != "TRANSFER") EntryChoiceRow(
+            "Tag", if (tag.isBlank()) "Add a tag" else "#$tag"
+        ) { showTags = true }
+    }
+
+    val dateField: @Composable () -> Unit = {
+        Column(Modifier.clickable { showDate = true }) {
+            Cap("Date")
+            Text(
+                Instant.ofEpochMilli(date).atZone(zone).toLocalDate()
+                    .format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)),
+                color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
+            )
+            Hairline()
+        }
+    }
+
+    val excludeField: @Composable () -> Unit = {
+        if (type == "EXPENSE") SwitchRow("Exclude from budget", exclude) { exclude = it }
+    }
+
+    val repeatField: @Composable () -> Unit = {
+        if (isNew) Picker(
+            "Repeat",
+            listOf("NEVER" to "Never", "DAILY" to "Daily", "WEEKLY" to "Weekly",
+                "MONTHLY" to "Monthly", "YEARLY" to "Yearly").first { it.first == repeat }.second,
+            listOf("Never" to "NEVER", "Daily" to "DAILY", "Weekly" to "WEEKLY",
+                "Monthly" to "MONTHLY", "Yearly" to "YEARLY"),
+            { repeat = it }
+        )
+    }
+
+    val renderers: Map<String, @Composable () -> Unit> = mapOf(
+        EntryForm.TITLE to titleField, EntryForm.AMOUNT to amountField,
+        EntryForm.HEAD to headField, EntryForm.MERCHANT to merchantField,
+        EntryForm.ACCOUNT to accountField, EntryForm.FOR to forField,
+        EntryForm.TAG to tagField, EntryForm.DATE to dateField,
+        EntryForm.EXCLUDE to excludeField, EntryForm.REPEAT to repeatField
+    )
+    val mainFields = layout.order.filter { placement(it) == EntryPlacement.SHOW }
+    val moreFields = layout.order.filter { placement(it) == EntryPlacement.MORE }
+    // A hidden field reappears only when the entry cannot be saved without it.
+    val neededFields = layout.order.filter { key ->
+        placement(key) == EntryPlacement.HIDE && when (key) {
+            EntryForm.HEAD -> type != "TRANSFER" && category.isBlank()
+            EntryForm.ACCOUNT -> accId == 0L
+            else -> false
+        }
+    }
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        // Open partway so the header delete control is immediately reachable; drag up for more details.
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        modifier = Modifier.fillMaxHeight(0.78f),
+        // Open around three quarters of the screen: delete is reachable and details need less dragging.
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
@@ -579,201 +918,58 @@ fun AddEditTransactionSheet(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            // ---- amount: the normal number pad
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Cap(if (itemized) "Bill total" else "Amount"); Spacer(Modifier.weight(1f))
-                    if (type == "EXPENSE") Row(
-                        Modifier.clip(RoundedCornerShape(10.dp)).clickable { itemized = !itemized }
-                            .background(if (itemized) L.accent else L.bg).border(1.dp, L.border, RoundedCornerShape(10.dp)).padding(horizontal = 10.dp, vertical = 6.dp),
+            // ---- fields follow the saved order: Show stays on the sheet, More is grouped below.
+            mainFields.forEach { key -> renderers[key]?.invoke() }
+
+            if (neededFields.isNotEmpty()) {
+                val needShape = RoundedCornerShape(16.dp)
+                Column(
+                    Modifier.fillMaxWidth().clip(needShape)
+                        .background(L.red.copy(alpha = 0.08f))
+                        .border(1.dp, L.red.copy(alpha = 0.45f), needShape).padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    CapInfo("Needed to save", "A hidden field still needs a value for this entry.", color = L.red)
+                    neededFields.forEach { renderers[it]?.invoke() }
+                }
+            }
+
+            if (moreFields.isNotEmpty()) {
+                val panel = RoundedCornerShape(18.dp)
+                Column(
+                    Modifier.fillMaxWidth().clip(panel).background(L.surface)
+                        .border(1.dp, if (showMore) L.accent.copy(alpha = 0.45f) else L.border, panel)
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .background(if (showMore) L.raised else L.bg)
+                            .clickable { showMore = !showMore }.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Rounded.Receipt, null, tint = if (itemized) L.onAccent else L.text, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(if (itemized) "Breakdown" else "Break down", color = if (itemized) L.onAccent else L.text, fontSize = 12.sp)
-                    }
-                }
-                Spacer(Modifier.height(6.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(signText + "₹", color = signColor, fontSize = 38.sp, fontWeight = FontWeight.Light)
-                    if (itemized) Num(fmtAmt(itemTotal), size = 44.sp, weight = FontWeight.Light)
-                    else BasicTextField(
-                        amount, { amount = cleanAmount(it) }, singleLine = true,
-                        textStyle = TextStyle(color = L.text, fontSize = 44.sp, fontWeight = FontWeight.Light, fontFeatureSettings = "tnum"),
-                        cursorBrush = SolidColor(L.text),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        modifier = Modifier.weight(1f),
-                        decorationBox = { inner -> Box { if (amount.isEmpty()) Text("0", color = L.muted.copy(alpha = 0.5f), fontSize = 44.sp, fontWeight = FontWeight.Light); inner() } }
-                    )
-                }
-                Hairline()
-            }
-
-            Field("Title", note, { note = it })
-
-            if (itemized) Receipt(items, adjs, subtotal, itemTotal)
-
-            val chips = if (isNew) recents.filter { it.type == type }.take(6) else emptyList()
-            if (chips.isNotEmpty() && amount.isEmpty() && !itemized) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Cap("Recent", color = L.text)
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        chips.forEach { t ->
-                            val n = itemCount(t.items)
-                            Chip(t.note.ifBlank { t.merchant } + " · " + fmtAmt(t.amount) + if (n > 0) " · $n items" else "", false) { fill(t) }
-                        }
-                    }
-                }
-            }
-
-            if (type != "TRANSFER") {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        CapInfo("Head", "Required. A head groups this entry. ... opens all heads.", color = L.text, required = true)
-                        Cap(category.ifBlank { "Pick one" }, color = if (category.isBlank()) L.red else L.text)
-                    }
-                    HeadStrip(quick, category, onPick = { category = it; catTouched = true }, onMore = { showHeads = true })
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                CapInfo("Merchant", "Search past names or add a new one. Optional.", color = L.text)
-                val ms = RoundedCornerShape(12.dp)
-                Row(
-                    Modifier.fillMaxWidth().clip(ms).tactile { showMerchants = true }
-                        .background(L.bg).border(1.dp, L.border, ms).padding(horizontal = 12.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Rounded.Search, contentDescription = null, tint = L.muted, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        merchant.ifBlank { "Search or add merchant" },
-                        color = if (merchant.isBlank()) L.muted else L.text,
-                        fontSize = 16.sp,
-                        modifier = Modifier.weight(1f), maxLines = 1
-                    )
-                    if (merchant.isNotBlank()) Icon(
-                        Icons.Rounded.Close, "Clear merchant", tint = L.muted,
-                        modifier = Modifier.size(18.dp).clickable { onMerchant("") }
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = L.muted, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            if (type != "TRANSFER") Picker("Account", accName(accId), accOptions, { accId = it; accTouched = true })
-            else Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Picker("From", accName(accId), accOptions, { accId = it }, Modifier.weight(1f))
-                Picker("To", accName(toId), accOptions, { toId = it }, Modifier.weight(1f))
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    Modifier.clip(RoundedCornerShape(10.dp)).background(L.bg)
-                        .border(1.dp, L.border, RoundedCornerShape(10.dp))
-                        .clickable { showMore = !showMore }.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        if (showMore) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        null, tint = L.accent, modifier = Modifier.size(18.dp)
-                    )
-                    Text(if (showMore) "Less details" else "More details", color = L.text, fontSize = 13.sp)
-                }
-                InfoTip("People, custom shares, event, route, date, tag and repeat.")
-            }
-            if (showMore) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // One clear summary opens a focused chooser. No check marks, no crowded tiles.
-                    if (type == "EXPENSE") {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            val forHint = when (forMode) {
-                                ForMode.ME -> "No one else is involved."
-                                ForMode.NOTE -> "Remember who was there. No dues are created."
-                                ForMode.OWES -> "Choose who shares this expense."
-                            }
-                            CapInfo("For", forHint, color = L.text)
-                            ForSummaryRow(
-                                people = people, selected = peopleSel, groups = groups,
-                                groupFilter = groupFilter, trips = trips, tripId = tripId,
-                                yourShare = yourShare, noteOnly = noteOnly, onClick = { showFor = true }
-                            )
-                            if (peopleSel.isNotEmpty() && noteOnly) {
-                                CapInfo("Noted with", "Attached for your memory only. Nobody owes you.", color = L.text)
-                                Text(
-                                    people.filter { it.id in peopleSel }.joinToString(", ") { it.name },
-                                    color = L.accent, fontSize = 14.sp
-                                )
-                            } else if (peopleSel.isNotEmpty()) {
-                                CapInfo("Shares", "What each person owes. 0 is allowed. Your share is the rest.", color = L.text)
-                                peopleSel.forEach { id ->
-                                    val p = people.firstOrNull { it.id == id }
-                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                        Avatar(p?.name ?: "?", p?.photoUri ?: "", 26)
-                                        Spacer(Modifier.width(10.dp))
-                                        Text(p?.name ?: "Person", color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                                        Quiet(shares[id] ?: fmtAmt(equalShare), { v ->
-                                            shares = shares + (id to cleanAmount(v))
-                                        }, "0", Modifier.width(96.dp), KeyboardType.Decimal, right = true)
-                                    }
-                                    Hairline()
-                                }
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Chip("Equal split", false) { shares = peopleSel.associateWith { fmtAmt(equalShare) } }
-                                    Num("You pay ${inr(yourShare.coerceAtLeast(0.0))}", size = 12.sp,
-                                        color = if (yourShare < -0.005) L.red else L.muted)
-                                }
-                                if (splitError.isNotBlank()) Text(splitError, color = L.red, fontSize = 12.sp)
-                            }
-                        }
-                    }
-                    if (showTrip) {
-                        val last = remember { lastTrip() }
-                        val usual = remember { routes() }
-                        val known = remember { places() }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CapInfo("Route", "Optional travel detail for transport heads.", color = L.text)
-                            if (isNew && last != null && routeFrom.isBlank() && routeTo.isBlank()) {
-                                Text("Last: ${last.routeFrom} → ${last.routeTo}", color = L.muted, fontSize = 12.sp)
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Chip("↩ Return trip", false) { routeFrom = last.routeTo; routeTo = last.routeFrom }
-                                    Chip("→ Continuing from ${last.routeTo}", false) { routeFrom = last.routeTo; editingTo = true }
-                                    Chip("Something new", false) { editingTo = false }
-                                }
-                            }
-                            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                                Field("From", routeFrom, { routeFrom = it; editingTo = false }, Modifier.weight(1f))
-                                Field("To", routeTo, { routeTo = it; editingTo = true }, Modifier.weight(1f))
-                            }
-                            val typed = if (editingTo) routeTo else routeFrom
-                            val sugg = known.filter { typed.isNotBlank() && it.contains(typed.trim(), true) && !it.equals(typed.trim(), true) }.take(5)
-                            if (sugg.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                sugg.forEach { p -> Chip(p, false) { if (editingTo) routeTo = p else routeFrom = p } }
-                            } else if (routeFrom.isBlank() && routeTo.isBlank() && usual.isNotEmpty()) {
-                                Cap("Usual routes", color = L.text)
-                                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    usual.forEach { (a, b) -> Chip("$a → $b", false) { routeFrom = a; routeTo = b } }
-                                }
-                            }
-                        }
-                    }
-                    Column(Modifier.clickable { showDate = true }) {
-                        Cap("Date")
-                        Text(
-                            Instant.ofEpochMilli(date).atZone(zone).toLocalDate().format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)),
-                            color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp)
+                        Icon(
+                            if (showMore) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                            null, tint = if (showMore) L.accent else L.text, modifier = Modifier.size(18.dp)
                         )
-                        Hairline()
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("More details", color = L.text, fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium)
+                            Cap(
+                                if (showMore) "${moreFields.size} extra field${if (moreFields.size == 1) "" else "s"}"
+                                else "${moreFields.size} field${if (moreFields.size == 1) "" else "s"} tucked away",
+                                color = L.muted
+                            )
+                        }
+                        Cap(if (showMore) "Less" else "Open", color = L.accent)
                     }
-                    if (type != "TRANSFER") Field("Tag", tag, { tag = it.replace("#", "") })
-                    if (type == "EXPENSE") SwitchRow("Exclude from budget", exclude) { exclude = it }
-                    if (isNew) Picker(
-                        "Repeat",
-                        listOf("NEVER" to "Never", "DAILY" to "Daily", "WEEKLY" to "Weekly", "MONTHLY" to "Monthly", "YEARLY" to "Yearly").first { it.first == repeat }.second,
-                        listOf("Never" to "NEVER", "Daily" to "DAILY", "Weekly" to "WEEKLY", "Monthly" to "MONTHLY", "Yearly" to "YEARLY"),
-                        { repeat = it }
-                    )
+                    if (showMore) {
+                        Hairline()
+                        Column(
+                            Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            moreFields.forEach { key -> renderers[key]?.invoke() }
+                        }
+                    }
                 }
             }
 
@@ -880,6 +1076,25 @@ fun AddEditTransactionSheet(
     )
 
     if (showMerchants) MerchantsSheet(merchantNames, merchant, { onMerchant(it); showMerchants = false }, { showMerchants = false })
+
+    accountPicker?.let { target ->
+        AccountPickerSheet(
+            title = when (target) { "FROM" -> "Move money from"; "TO" -> "Move money to"; else -> "Pay from" },
+            accounts = activeAccounts,
+            selectedId = if (target == "TO") toId else accId,
+            onPick = { id ->
+                if (target == "TO") { toId = id } else { accId = id; accTouched = true }
+                accountPicker = null
+            },
+            onDismiss = { accountPicker = null }
+        )
+    }
+
+    if (showTags) TagPickerSheet(
+        tags = allTags, current = tag,
+        onPick = { tag = it; showTags = false },
+        onDismiss = { showTags = false }
+    )
 
     if (showDate) {
         val st = rememberDatePickerState(

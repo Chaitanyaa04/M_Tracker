@@ -38,7 +38,7 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val debts by vm.tripDebts.collectAsState()
     val txns by vm.txns.collectAsState()
     val people by vm.persons.collectAsState()
-    val allAccs by vm.accounts.collectAsState()
+    val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
     val debtsByTrip = remember(debts) { debts.groupBy { it.tripId } }
     val membersByTrip = remember(members) { members.groupBy { it.tripId } }

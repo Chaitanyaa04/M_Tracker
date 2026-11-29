@@ -57,7 +57,7 @@ class AppLaunchMonitorService : Service() {
     }
 
     private fun handle(pkg: String, p: AppPrefs) {
-        val accId = p.apps.value[pkg] ?: return
+        val accId = p.preferredAccount(pkg) ?: return
         // Wrong calls raise the bar here too, just like in quiet mode.
         val delayMs = maxOf(p.delaySec.value * 1000L, p.minDwellMs(pkg))
         if (!Cooldown.tryStart(pkg, maxOf(p.cooldownMs(), delayMs + 5_000))) return

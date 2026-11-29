@@ -1,5 +1,6 @@
 package com.mtracker.app
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,8 +9,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Search
@@ -55,13 +59,14 @@ fun dayHeading(ms: Long): String {
     return if (label == "Today" || label == "Yesterday") "$label · ${shortDate(ms)}" else label
 }
 
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun LedgerScreen(
     vm: MainViewModel,
     onDelete: (Txn) -> Unit, onPending: (Pending, String) -> Unit, modifier: Modifier = Modifier
 ) {
     val txns by vm.txns.collectAsState()
-    val accs by vm.accounts.collectAsState()
+    val accs by vm.orderedAccounts.collectAsState()
     val pending by vm.pending.collectAsState()
     val streak by vm.streak.collectAsState()
     val budgets by vm.budgets.collectAsState()
@@ -103,17 +108,25 @@ fun LedgerScreen(
     val netByDate = remember(groups) { groups.associate { (date, list) -> date to netOf(list) } }
     val monthName = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.ENGLISH).format(sel)
 
-    // Safe-to-spend follows the same derived overall as Budgets: head caps summed, never a separate cap.
+    // Safe-to-spend uses the same cap maths as Budgets, head by head.
+    val adjusted by vm.prefs.adjustedDaily.collectAsState()
     val monthlyCaps = budgets.filter { !it.name.startsWith(DAY_PREFIX) && it.name != OVERALL }
-    val overall = monthlyCaps.map { it.amount }.sum().takeIf { monthlyCaps.isNotEmpty() }
-    val now = LocalDate.now()
-    val daysLeft = now.lengthOfMonth() - now.dayOfMonth + 1
-    val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= monthStart() }
-    val spentToday = counted.filter { it.date == today() }.sumOf { it.myAmount }
-    val spentBefore = counted.sumOf { it.myAmount } - spentToday
+        .associate { it.name to it.amount }
     val dailyCaps = budgets.filter { it.name.startsWith(DAY_PREFIX) && it.name.removePrefix(DAY_PREFIX) != OVERALL }
-    val dailyCap = dailyCaps.map { it.amount }.sum().takeIf { dailyCaps.isNotEmpty() }
-    val safeToday = dailyCap ?: overall?.let { maxOf(0.0, it - spentBefore) / daysLeft }
+        .associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
+    val now = LocalDate.now()
+    val daysInMonth = now.lengthOfMonth()
+    val daysLeft = daysInMonth - now.dayOfMonth + 1
+    val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= monthStart() }
+    val spentToday = counted.filter { it.date == todayStart }.sumOf { it.myAmount }
+    val beforeByHead = counted.filter { it.date < todayStart }
+        .groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
+    val capHeads = (monthlyCaps.keys + dailyCaps.keys).distinct()
+    fun safeFor(key: String): Double? = dailyCaps[key] ?: monthlyCaps[key]?.let { cap ->
+        if (adjusted) BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
+        else BudgetMath.even(cap, daysInMonth)
+    }
+    val safeToday = capHeads.mapNotNull { safeFor(it) }.sum().takeIf { capHeads.isNotEmpty() }
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
@@ -171,7 +184,9 @@ fun LedgerScreen(
                 NetHero("Balance", heroInc - heroOut, heroOut, heroInc, paren)
                 if (period == "TODAY" && showDaily && safeToday != null && !searching) {
                     Spacer(Modifier.height(10.dp))
-                    SafeStrip(safeToday - spentToday, safeToday, spentToday, daysLeft)
+                    SafeStrip(safeToday - spentToday, safeToday, spentToday, daysLeft, adjusted) {
+                        vm.prefs.setAdjustedDaily(it)
+                    }
                 }
                 if (searching) {
                     Spacer(Modifier.height(12.dp))
@@ -189,42 +204,46 @@ fun LedgerScreen(
         }
         if (period == "MONTH" && !isSearch) {
             item(key = "dh") { Cap("Days", Modifier.padding(24.dp, 16.dp, 24.dp, 4.dp), color = L.text) }
-            items(dayGroups, key = { "d${it.key}" }) { (date, list) ->
-                DaySummaryRow(date, netOf(list), list.size, selectedDay == date, paren) {
-                    selectedDay = if (selectedDay == date) 0L else date
+            dayGroups.forEach { (date, list) ->
+                item(key = "d$date") {
+                    DaySummaryRow(date, netOf(list), list.size, selectedDay == date, paren,
+                        modifier = Modifier.animateItemPlacement()) {
+                        selectedDay = if (selectedDay == date) 0L else date
+                    }
+                }
+                if (selectedDay == date) item(key = "g$date") {
+                    Box(Modifier.animateItemPlacement()) {
+                        DayEntriesPanel(list, names, people, tripNames,
+                            onOpen = { vm.edit(it) }, onDelete = onDelete, compact = true)
+                    }
                 }
             }
             if (selectedDay == 0L) item(key = "dtip") {
-                Text("Tap a day for its entries.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 8.dp))
+                Text("Tap a day for its entries.", color = L.muted, fontSize = 13.sp,
+                    modifier = Modifier.padding(24.dp, 8.dp))
             }
-        }
-        if (shown.isEmpty() && !(period == "MONTH" && !isSearch && selectedDay == 0L)) item {
-            Text(
-                if (isSearch) "No matches for “$q”." else if (period == "TODAY") "Nothing logged today." else "Nothing logged that day.",
-                color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 8.dp)
-            )
-        }
-        groups.forEach { (date, list) ->
-            item(key = "h$date") {
-                val net = netByDate[date] ?: 0.0
-                Row(Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(shortDate(date), color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        val aside = dayLabel(date).takeIf { it != shortDate(date) }
-                        if (aside != null) Text(aside, color = L.muted, fontSize = 11.sp, maxLines = 1)
-                    }
-                    Num(balanceText(net, paren), size = 12.sp, color = balanceColor(net))
-                }
+        } else {
+            if (shown.isEmpty()) item {
+                Text(
+                    if (isSearch) "No matches for “$q”." else if (period == "TODAY") "Nothing logged today." else "Nothing logged that day.",
+                    color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 8.dp)
+                )
             }
-            item(key = "g$date") {
-                Panel(Modifier.padding(horizontal = 16.dp)) {
-                    list.forEachIndexed { i, t ->
-                        // Key by id so a held swipe state can never follow a different row after a save.
-                        key(t.id) {
-                            TxnRow(t, names, people, tripNames, onClick = { if (!t.type.startsWith("PERSON")) vm.edit(t) },
-                                onDelete = { onDelete(t) }, canDelete = !t.type.startsWith("PERSON"), divider = i < list.lastIndex)
+            groups.forEach { (date, list) ->
+                item(key = "h$date") {
+                    val net = netByDate[date] ?: 0.0
+                    Row(Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(shortDate(date), color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                            val aside = dayLabel(date).takeIf { it != shortDate(date) }
+                            if (aside != null) Text(aside, color = L.muted, fontSize = 11.sp, maxLines = 1)
                         }
+                        Num(balanceText(net, paren), size = 12.sp, color = balanceColor(net))
                     }
+                }
+                item(key = "g$date") {
+                    DayEntriesPanel(list, names, people, tripNames,
+                        onOpen = { vm.edit(it) }, onDelete = onDelete)
                 }
             }
         }
@@ -402,15 +421,28 @@ fun NetHero(label: String, net: Double, out: Double, inc: Double, parens: Boolea
 }
 
 @Composable
-fun SafeStrip(remaining: Double, safe: Double, spentToday: Double, daysLeft: Int) {
+fun SafeStrip(
+    remaining: Double, safe: Double, spentToday: Double, daysLeft: Int,
+    adjusted: Boolean, onModeChange: (Boolean) -> Unit
+) {
     val over = remaining < 0
     val frac = if (safe > 0) min(1.0, spentToday / safe).toFloat() else if (spentToday > 0) 1f else 0f
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(L.surface)
         .border(1.dp, L.border, RoundedCornerShape(14.dp)).padding(14.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            CapInfo("Safe today", "What is left of the monthly cap, spread over the days remaining.", color = L.text)
-            Num(inr(remaining), size = 15.sp, color = if (over) L.red else L.green)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                CapInfo(
+                    "Safe today",
+                    if (adjusted) "Left from your caps, spread over the days remaining."
+                    else "An even share of your caps for every day this month.",
+                    color = L.text
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            DailyModeToggle(adjusted, onModeChange)
         }
+        Spacer(Modifier.height(10.dp))
+        Num(inr(remaining), size = 20.sp, weight = FontWeight.Light, color = if (over) L.red else L.green)
         Spacer(Modifier.height(10.dp))
         Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(L.border)) {
             Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(5.dp))
@@ -422,18 +454,91 @@ fun SafeStrip(remaining: Double, safe: Double, spentToday: Double, daysLeft: Int
 }
 
 @Composable
-fun DaySummaryRow(date: Long, net: Double, count: Int, expanded: Boolean, parens: Boolean, onClick: () -> Unit) {
-    val main = shortDate(date)
-    val note = dayLabel(date).takeIf { it != main }?.let { "$it · $count entries" } ?: "$count entries"
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick)
-        .background(if (expanded) L.surface else Color.Transparent).padding(16.dp, 10.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(main, color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-            Text(note, color = L.muted, fontSize = 12.sp, maxLines = 1)
+private fun DayEntriesPanel(
+    list: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>,
+    onOpen: (Txn) -> Unit, onDelete: (Txn) -> Unit, compact: Boolean = false, modifier: Modifier = Modifier
+) {
+    // Month view uses a fixed five-row-ish window; longer days scroll inside it, so the next date only moves once.
+    val bounded = modifier.padding(horizontal = 16.dp)
+        .let { if (compact) it.heightIn(max = 352.dp).verticalScroll(rememberScrollState()) else it }
+    Panel(bounded) {
+        list.forEachIndexed { i, t ->
+            // Key by id so a held swipe state can never follow a different row after a save.
+            key(t.id) {
+                TxnRow(
+                    t, names, people, tripNames,
+                    onClick = { if (!t.type.startsWith("PERSON")) onOpen(t) },
+                    onDelete = onDelete, canDelete = !t.type.startsWith("PERSON"),
+                    divider = i < list.lastIndex
+                )
+            }
         }
-        Num(balanceText(net, parens), size = 14.sp, color = balanceColor(net))
-        Spacer(Modifier.width(6.dp))
-        Cap(if (expanded) "⌃" else "⌄", color = L.muted)
+    }
+}
+
+@Composable
+fun DaySummaryRow(
+    date: Long, net: Double, count: Int, expanded: Boolean, parens: Boolean,
+    modifier: Modifier = Modifier, onClick: () -> Unit
+) {
+    val main = shortDate(date)
+    val label = dayLabel(date)
+    val isToday = label == "Today"
+    val dayNumber = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth.toString()
+    val shape = RoundedCornerShape(14.dp)
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp).clip(shape)
+            .background(
+                when {
+                    expanded -> L.surface
+                    isToday -> L.accent.copy(alpha = 0.10f)
+                    else -> Color.Transparent
+                }
+            )
+            .border(
+                1.dp,
+                when {
+                    expanded -> L.accent.copy(alpha = 0.45f)
+                    isToday -> L.accent.copy(alpha = 0.30f)
+                    else -> L.border.copy(alpha = 0.45f)
+                },
+                shape
+            )
+            .clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            Modifier.size(34.dp).clip(CircleShape)
+                .background(if (isToday) L.accent.copy(alpha = 0.22f) else L.bg)
+                .border(1.dp, if (isToday) L.accent.copy(alpha = 0.55f) else L.border, CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(dayNumber, color = if (isToday) L.accent else L.text, fontSize = 13.sp,
+                fontWeight = FontWeight.Medium)
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(label, color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                if (isToday) Cap("TODAY", color = L.accent)
+            }
+            Text(if (label == main) "$count entries" else "$main · $count entries",
+                color = L.muted, fontSize = 11.sp, maxLines = 1)
+        }
+        Column(horizontalAlignment = Alignment.End) {
+            Num(balanceText(net, parens), size = 14.sp, color = balanceColor(net))
+            Cap(if (count == 1) "1 entry" else "$count entries", color = L.muted)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.size(28.dp).clip(CircleShape).background(L.bg),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                contentDescription = if (expanded) "Collapse day" else "Expand day",
+                tint = if (expanded) L.accent else L.muted, modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }

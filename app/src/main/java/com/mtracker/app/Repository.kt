@@ -192,6 +192,31 @@ class Repository(private val db: AppDatabase) {
         }
     }
 
+    /** Recycle-bin only: remove rows older than the retention window, including split siblings. */
+    suspend fun pruneRecycleBin(): Int = db.withTransaction {
+        val cutoff = RecycleMath.cutoff(System.currentTimeMillis())
+        val recycled = d.allDeletedTxns()
+        val old = recycled.filter { it.deletedAt < cutoff }
+        if (old.isEmpty()) return@withTransaction 0
+        val groups = old.map { splitGroupId(it.items) }.filter { it != 0L }.toSet()
+        val ids = recycled.filter { it.deletedAt < cutoff || splitGroupId(it.items) in groups }.map { it.id }
+        ids.forEach { rid ->
+            d.deleteDeletedTxn(rid)
+            record("TXN", rid, "RECYCLE_PRUNED", "")
+        }
+        ids.size
+    }
+
+    /** Manual empty-bin action after an explicit warning. Never touches live transactions. */
+    suspend fun deleteAllDeletedForever(): Int = db.withTransaction {
+        val ids = d.allDeletedTxns().map { it.id }
+        ids.forEach { rid ->
+            d.deleteDeletedTxn(rid)
+            record("TXN", rid, "DELETE_FOREVER", "")
+        }
+        ids.size
+    }
+
     suspend fun seedDefaultHeads() {
         DEFAULT_EXPENSE_CATEGORIES.forEachIndexed { i, it ->
             d.insertCategory(Category(it, "EXPENSE", defaultHeadIcon(it, "EXPENSE"), i))
@@ -218,6 +243,30 @@ class Repository(private val db: AppDatabase) {
         // Keep the account row so recycled transactions can still point at it.
         d.archiveAccount(id)
         record("ACCOUNT", id, "ARCHIVE", JSONObject().put("id", id).toString())
+    }
+
+    /** Reconcile one account to a real-world balance with one ordinary Suspense row. */
+    suspend fun adjustBalance(accountId: Long, target: Double): Double = db.withTransaction {
+        val a = d.allAccounts().firstOrNull { it.id == accountId }
+            ?: error("Account not found.")
+        val current = LedgerMath.balances(d.allTxns(), listOf(a))[accountId] ?: a.openingBalance
+        val diff = round2(target - current)
+        if (kotlin.math.abs(diff) < 0.005) return@withTransaction 0.0
+        val kind = if (diff > 0) "INCOME" else "EXPENSE"
+        if (d.categoryByName("Suspense", kind) == null) {
+            d.insertCategory(Category("Suspense", kind,
+                if (kind == "INCOME") "bank" else "swap",
+                d.allCategories().filter { it.kind == kind }.maxOfOrNull { it.sortOrder }?.plus(1) ?: 0))
+        }
+        save(Txn(
+            type = kind, amount = kotlin.math.abs(diff), date = today(),
+            merchant = "Balance adjustment", note = "Adjusted to current balance",
+            category = "Suspense", accountId = accountId, excludeFromBudget = true,
+            createdAt = System.currentTimeMillis()
+        ))
+        record("ACCOUNT", accountId, "BALANCE_ADJUST",
+            JSONObject().put("from", current).put("to", target).toString())
+        diff
     }
 
     suspend fun setBudget(name: String, amount: Double) {
@@ -275,7 +324,7 @@ class Repository(private val db: AppDatabase) {
         val td = today()
         var n = 0
         for (r in d.allRecurring()) {
-            var due = r.nextDue
+            var due = RecurringMath.nextDueAfterPause(r, td)
             var guard = 0
             while (due <= td && guard++ < 400) {
                 d.insert(
@@ -289,10 +338,28 @@ class Repository(private val db: AppDatabase) {
                 n++
                 due = nextDate(due, r.freq)
             }
-            if (due != r.nextDue) d.updateRecurring(r.copy(nextDue = due))
+            val expired = r.pausedUntil in 1..td
+            if (due != r.nextDue || expired) {
+                d.updateRecurring(r.copy(nextDue = due, pausedUntil = if (expired) 0L else r.pausedUntil))
+            }
         }
         n
     }
+
+    /** Skipped dates never become ledger rows; the repeat resumes after `until`. */
+    suspend fun pauseRecurring(id: Long, until: Long) = d.allRecurring()
+        .firstOrNull { it.id == id }?.let { r ->
+            d.updateRecurring(r.copy(
+                pausedUntil = until,
+                nextDue = RecurringMath.nextDueAfterPause(r.copy(pausedUntil = until), today())
+            ))
+        }
+
+    /** Resume early at the date chosen by the user. */
+    suspend fun resumeRecurring(id: Long, nextDue: Long = today()) = d.allRecurring()
+        .firstOrNull { it.id == id }?.let { r ->
+            d.updateRecurring(r.copy(pausedUntil = 0L, nextDue = nextDue))
+        }
 
     suspend fun deleteRecurring(id: Long) = d.deleteRecurring(id)
     suspend fun deletePending(id: Long) = d.deletePending(id)

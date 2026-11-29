@@ -75,7 +75,7 @@ fun LockScreen(onUnlock: () -> Unit) {
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Text("₹", fontSize = 72.sp, fontWeight = FontWeight.Light, color = L.text)
+            BrandMark(72.dp)
             Cap("Arthak is locked", color = L.text)
             MonoButton("Unlock", onUnlock)
         }
@@ -86,7 +86,7 @@ fun LockScreen(onUnlock: () -> Unit) {
 fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var step by rememberSaveable { mutableIntStateOf(0) }
-    val allAccs by vm.accounts.collectAsState()
+    val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
     val bal by vm.balances.collectAsState()
     val apps by vm.prefs.apps.collectAsState()
@@ -114,7 +114,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     when (s) {
                         0 -> {
-                            Text("₹", fontSize = 72.sp, fontWeight = FontWeight.Light, color = L.text)
+                            BrandMark(72.dp)
                             Text("Every rupee, tracked on your phone only.", color = L.text, fontSize = 28.sp, fontWeight = FontWeight.Light, lineHeight = 34.sp)
                             Text("No account, no cloud, no ads. Your money data never leaves this device. The internet is used only to fetch app updates.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
                             Text("It’s built so logging takes five seconds: a quick keypad, one-tap repeats, reminders after you pay, and a nightly check-in so nothing slips.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
