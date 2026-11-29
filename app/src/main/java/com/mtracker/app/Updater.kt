@@ -177,7 +177,7 @@ object Updater {
                 val channel = p.updateChannel.value
                 val info = fetchLatest(app, channel)
                 p.setLastUpdateCheck(System.currentTimeMillis())
-                if (canOffer(info, channel, BuildConfig.VERSION_NAME)) {
+                if (info != null && canOffer(info, channel, BuildConfig.VERSION_NAME)) {
                     p.setLatestTag(info.tag); state.value = UpdState.Available(info)
                 } else {
                     p.setLatestTag(""); state.value = if (manual) UpdState.UpToDate else UpdState.Idle
