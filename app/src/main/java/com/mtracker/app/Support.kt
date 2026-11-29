@@ -138,7 +138,11 @@ class AppPrefs private constructor(c: Context) {
     val showDailyCard = MutableStateFlow(sp.getBoolean("dailycard", false))   // off by default
     val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread what is left
     val budgetView = MutableStateFlow(if (sp.getString("budgetview", "DAY") == "MONTH") "MONTH" else "DAY")
-    val entryLayout = MutableStateFlow(EntryForm.decode(sp.getString("entryform", null)))
+    /** One layout per entry view. Installs that had customised the old shared layout keep it. */
+    val entryLayouts = MutableStateFlow(run {
+        val legacy = sp.getString("entryform", null)
+        EntryForm.decodeAll(sp.getString("entryformtypes", null), legacy?.let { EntryForm.decode(it) })
+    })
     val accountOrder = MutableStateFlow(
         (sp.getString("accountorder", null) ?: "").split(',').mapNotNull { it.toLongOrNull() }.distinct()
     )
@@ -265,11 +269,15 @@ class AppPrefs private constructor(c: Context) {
         budgetView.value = value
         sp.edit().putString("budgetview", value).apply()
     }
-    fun setEntryLayout(v: EntryLayout) {
-        entryLayout.value = v
-        sp.edit().putString("entryform", EntryForm.encode(v)).apply()
+    fun setEntryLayout(type: String, v: EntryLayout) {
+        val next = entryLayouts.value + (type to v)
+        entryLayouts.value = next
+        val editor = sp.edit().putString("entryformtypes", EntryForm.encodeAll(next))
+        // Keep the old key current for expense so an older build can still read it.
+        if (type == "EXPENSE") editor.putString("entryform", EntryForm.encode(v))
+        editor.apply()
     }
-    fun resetEntryLayout() = setEntryLayout(EntryLayout())
+    fun resetEntryLayout(type: String) = setEntryLayout(type, EntryForm.defaultFor(type))
     fun setAccountOrder(ids: List<Long>) {
         val clean = ids.distinct().filter { it > 0L }
         accountOrder.value = clean

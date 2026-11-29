@@ -493,7 +493,7 @@ private fun Receipt(items: MutableList<LineItem>, adjs: MutableList<Adj>, subtot
 fun AddEditTransactionSheet(
     d: Draft, accounts: List<Account>, heads: List<Category>, usage: Map<String, Int>,
     recents: List<Txn>, merchantNames: List<String>, allTags: List<String>, lookup: (String) -> Txn?,
-    layout: EntryLayout = EntryLayout(),
+    layouts: Map<String, EntryLayout> = EntryForm.decodeAll(null),
     people: List<Person>, groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
     lastTrip: () -> Txn?, places: () -> List<String>, routes: () -> List<Pair<String, String>>,
     onAddPerson: (String, (Long) -> Unit) -> Unit,
@@ -501,6 +501,8 @@ fun AddEditTransactionSheet(
 ) {
     val isNew = d.id == 0L
     var type by remember { mutableStateOf(d.type) }
+    // Each entry view has its own saved layout; switching tabs switches the form immediately.
+    val layout = layouts[type] ?: EntryForm.defaultFor(type)
     var amount by remember { mutableStateOf(d.amount) }
     var merchant by remember { mutableStateOf(d.merchant) }
     var note by remember { mutableStateOf(d.note) }
@@ -629,8 +631,7 @@ fun AddEditTransactionSheet(
         }
     }
 
-    fun placement(key: String): EntryPlacement =
-        layout.modes[key] ?: EntryForm.DEFAULT_MODES[key] ?: EntryPlacement.SHOW
+    fun placement(key: String): EntryPlacement = EntryForm.placement(layout, key)
 
     // Each requested field is one self-contained block. The saved order/placement below
     // decides where it lands, so customising the form never duplicates field logic.

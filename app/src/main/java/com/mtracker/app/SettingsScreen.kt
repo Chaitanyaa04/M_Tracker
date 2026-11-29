@@ -582,47 +582,97 @@ private fun HeadIconDialog(c: Category, onPick: (String) -> Unit, onDismiss: () 
 
 @Composable
 private fun EntryFormPage(vm: MainViewModel, onBack: () -> Unit) {
-    val layout by vm.prefs.entryLayout.collectAsState()
+    val layouts by vm.prefs.entryLayouts.collectAsState()
+    var type by rememberSaveable { mutableStateOf("EXPENSE") }
+    val layout = layouts[type] ?: EntryForm.defaultFor(type)
+    val divider = EntryForm.dividerIndex(layout)
+    // One divider row sits between the fields that stay out and the fields tucked away.
+    val dividerRow = "__DIVIDER__"
+    val rows = ArrayList<String>()
+    layout.order.forEachIndexed { i, key ->
+        if (i == divider) rows.add(dividerRow)
+        rows.add(key)
+    }
+    if (divider >= layout.order.size) rows.add(dividerRow)
     SubPage("Entry form layout", onBack) {
         item {
-            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                CapInfo("Your entry sheet", "Drag ≡ to reorder. Show keeps a field on the main sheet, More hides it under “More details”, and Hide removes it. Amount always stays visible.", color = L.text)
-                MonoButton("Reset to default order", { vm.prefs.resetEntryLayout() }, filled = false)
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                EntryTypeSwitch(selected = type, onSelect = { type = it }, modifier = Modifier.fillMaxWidth())
+                CapInfo(
+                    "Your ${type.lowercase()} sheet",
+                    "Drag ≡ to reorder. Drag the divider, or use − and +, to choose what stays on the main sheet; everything below it opens under “More details”. The eye hides a field. Amount always stays visible.",
+                    color = L.text
+                )
+                MonoButton("Reset this view", { vm.prefs.resetEntryLayout(type) }, filled = false)
             }
             Hairline()
         }
-        items(layout.order, key = { "f$it" }) { key ->
-            val placement = layout.modes[key] ?: EntryPlacement.SHOW
-            Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(34.dp, 52.dp).clip(RoundedCornerShape(10.dp)).background(L.surface)
-                        .pointerInput(key, layout.order) {
+        items(rows, key = { "$type-$it" }) { key ->
+            if (key == dividerRow) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)
+                        .pointerInput(type, divider) {
                             var total = 0f
                             detectDragGestures(
                                 onDragEnd = {
                                     val steps = (total / 58.dp.toPx()).roundToInt()
                                     total = 0f
-                                    if (steps != 0) vm.prefs.setEntryLayout(EntryForm.move(layout, key, steps))
+                                    if (steps != 0) vm.prefs.setEntryLayout(type, EntryForm.setDivider(layout, divider + steps))
                                 },
                                 onDragCancel = { total = 0f }
                             ) { change, drag -> change.consume(); total += drag.y }
                         },
-                    contentAlignment = Alignment.Center
-                ) { Cap("≡", color = L.muted) }
-                Spacer(Modifier.width(8.dp))
-                Text(EntryForm.label(key), color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
-                if (key == EntryForm.AMOUNT) Cap("Always", color = L.accent)
-                else SegmentedChoice(
-                    labels = listOf("Show", "More", "Hide"),
-                    selected = when (placement) { EntryPlacement.SHOW -> 0; EntryPlacement.MORE -> 1; EntryPlacement.HIDE -> 2 },
-                    onSelect = { i ->
-                        vm.prefs.setEntryLayout(EntryForm.place(layout, key,
-                            when (i) { 1 -> EntryPlacement.MORE; 2 -> EntryPlacement.HIDE; else -> EntryPlacement.SHOW }))
-                    },
-                    compact = true
-                )
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("−", color = L.accent, fontSize = 20.sp,
+                        modifier = Modifier.size(34.dp, 40.dp).clickable {
+                            vm.prefs.setEntryLayout(type, EntryForm.setDivider(layout, divider - 1))
+                        })
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f).height(1.dp).background(L.accent.copy(alpha = 0.5f)))
+                    Spacer(Modifier.width(6.dp))
+                    Cap("More details", color = L.accent)
+                    Spacer(Modifier.width(6.dp))
+                    Box(Modifier.weight(1f).height(1.dp).background(L.accent.copy(alpha = 0.5f)))
+                    Spacer(Modifier.width(8.dp))
+                    Text("+", color = L.accent, fontSize = 20.sp,
+                        modifier = Modifier.size(34.dp, 40.dp).clickable {
+                            vm.prefs.setEntryLayout(type, EntryForm.setDivider(layout, divider + 1))
+                        })
+                }
+            } else {
+                val hidden = EntryForm.placement(layout, key) == EntryPlacement.HIDE
+                Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(34.dp, 52.dp).clip(RoundedCornerShape(10.dp)).background(L.surface)
+                            .pointerInput(key, layout.order) {
+                                var total = 0f
+                                detectDragGestures(
+                                    onDragEnd = {
+                                        val steps = (total / 58.dp.toPx()).roundToInt()
+                                        total = 0f
+                                        if (steps != 0) vm.prefs.setEntryLayout(type, EntryForm.move(layout, key, steps))
+                                    },
+                                    onDragCancel = { total = 0f }
+                                ) { change, drag -> change.consume(); total += drag.y }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) { Cap("≡", color = L.muted) }
+                    Spacer(Modifier.width(8.dp))
+                    Text(EntryForm.label(key), color = if (hidden) L.muted else L.text,
+                        fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1)
+                    if (key == EntryForm.AMOUNT) Cap("Always", color = L.accent)
+                    else Icon(
+                        if (hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (hidden) "Show ${EntryForm.label(key)}" else "Hide ${EntryForm.label(key)}",
+                        tint = if (hidden) L.muted else L.accent,
+                        modifier = Modifier.size(34.dp).clip(CircleShape)
+                            .clickable { vm.prefs.setEntryLayout(type, EntryForm.toggleHide(layout, key)) }
+                            .padding(7.dp)
+                    )
+                }
+                Hairline(Modifier.padding(start = 62.dp))
             }
-            Hairline(Modifier.padding(start = 62.dp))
         }
     }
 }

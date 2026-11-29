@@ -257,7 +257,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val recents by vm.recents.collectAsState()
     val merchants by vm.merchantNames.collectAsState()
     val tags by vm.tags.collectAsState()
-    val entryLayout by vm.prefs.entryLayout.collectAsState()
+    val entryLayouts by vm.prefs.entryLayouts.collectAsState()
     val people by vm.persons.collectAsState()
     val groups by vm.groups.collectAsState()
     val groupMembers by vm.groupMembers.collectAsState()
@@ -390,7 +390,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
             } ?: draft?.let { d ->
                 AddEditTransactionSheet(
                     d, accs, heads, usage, recents = recents, merchantNames = merchants,
-                    allTags = tags, layout = entryLayout, lookup = { vm.lookup(it) },
+                    allTags = tags, layouts = entryLayouts, lookup = { vm.lookup(it) },
                     people = people, groups = groups, groupMembers = groupMembers, trips = trips,
                     lastTrip = { vm.lastTrip() }, places = { vm.places() }, routes = { vm.usualRoutes() },
                     onAddPerson = { n, cb -> vm.addPerson(n, cb) },
