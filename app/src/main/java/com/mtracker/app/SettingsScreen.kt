@@ -1,5 +1,6 @@
 package com.mtracker.app
 
+import android.Manifest
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -93,7 +94,7 @@ fun SettingsScreen(
             "home" -> SettingsHome { page = it }
             "appearance" -> AppearancePage(vm, back)
             "security" -> SecurityPage(vm, onMsg, onConfirm, back)
-            "reminders" -> RemindersPage(vm, back) { page = "help" }
+            "reminders" -> RemindersPage(vm, back)
             "habits" -> HabitsPage(vm, back)
             "categories" -> CategoriesPage(vm, onMsg, back)
             "entryform" -> EntryFormPage(vm, back)
@@ -257,7 +258,7 @@ private fun SecurityPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> Unit) {
+private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val p = vm.prefs
     val live by p.liveDetect.collectAsState()
@@ -273,12 +274,14 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     LaunchedEffect(Unit) { installed = withContext(Dispatchers.IO) { loadLaunchables(ctx) } }
     val usageOk = remember(tick) { Perms.usage(ctx) }
+    val notifOk = remember(tick) { Perms.notifications(ctx) }
+    val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     val suggested = remember(installed, links) { installed.filter { looksLikePayment(it.first, it.second) && it.second !in links }.take(6) }
 
     SubPage("Payment reminders", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                CapInfo("How it works", "Arthak sees only which payment app you opened, then asks expense, income or wrong call. No notification text, SMS, screens or amounts. You type those yourself.", color = L.text)
+                CapInfo("How it works", "Arthak sees only which payment app you opened, then asks expense, income or wrong call. No notification text, SMS, screens, contacts, balances or amounts. You type those yourself. Built as a hobby project: no account, cloud, ads or data selling.", color = L.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Quietly", !live) { p.setLive(false); MonitorController.sync(ctx) }
                     Chip("Instantly", live) { p.setLive(true); MonitorController.sync(ctx) }
@@ -288,14 +291,9 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit, onHelp: () -> U
                 if (live) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120).forEach { (l, s) -> Chip(l, delay == s) { p.setDelay(s) } }
                 }
-                StatusPill(
-                    DetectStatus("Payment prompts", usageOk),
-                    if (!usageOk) { { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) } } else null
-                )
-                if (!usageOk) {
-                    InfoTip("Tap the pill to allow usage access. Greyed out? Android restricts sideloaded apps; use the fix guide.")
-                    MonoButton("Show me how to fix it", onHelp, filled = false)
-                }
+                UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
+                if (!notifOk) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                StatusPill(DetectStatus("Payment prompts", usageOk), null)
                 CapInfo("Quiet period", "After one prompt, that app stays quiet for this long. Wrong calls make it less eager.", color = L.text)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120, "5m" to 300, "10m" to 600).forEach { (l, s2) -> Chip(l, cd == s2) { p.setCooldown(s2) } }

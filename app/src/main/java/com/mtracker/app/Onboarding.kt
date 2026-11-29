@@ -15,8 +15,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -68,6 +66,18 @@ fun openAppInfo(c: Context) {
     c.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)))
 }
 
+/** Shortest safe path: unlock once, then allow usage access. Returning is auto-detected. */
+@Composable
+fun UsageSetupSteps(usageOk: Boolean, onUnlock: () -> Unit, onUsage: () -> Unit) {
+    if (usageOk) Cap("Usage access ready", color = L.green)
+    else {
+        MonoButton("1 · Unlock app", onUnlock)
+        Text("App info → ⋮ → Allow restricted settings → confirm.", color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
+        MonoButton("2 · Allow usage access", onUsage, filled = false)
+        Text("Switch Arthak on. We detect it when you return.", color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
+    }
+}
+
 @Composable
 fun LockScreen(onUnlock: () -> Unit) {
     Box(
@@ -89,12 +99,13 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
     val allAccs by vm.orderedAccounts.collectAsState()
     val accs = remember(allAccs) { allAccs.filter { !it.archived } }
     val bal by vm.balances.collectAsState()
-    val apps by vm.prefs.apps.collectAsState()
     val hour by vm.prefs.checkinHour.collectAsState()
+    var wantReminders by rememberSaveable { mutableStateOf(true) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     val usageOk = remember(tick) { Perms.usage(ctx) }
-    val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    val notifOk = remember(tick) { Perms.notifications(ctx) }
+    val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
     var adding by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Account?>(null) }
     var deleteCandidate by remember { mutableStateOf<Account?>(null) }
@@ -103,6 +114,14 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
         suggested = withContext(Dispatchers.IO) { loadLaunchables(ctx).filter { looksLikePayment(it.first, it.second) }.take(8) }
     }
     val last = 3
+
+    LaunchedEffect(wantReminders, suggested, accs) {
+        suggested.forEach { (label, pkg) ->
+            val linked = vm.prefs.apps.value.containsKey(pkg)
+            if (wantReminders && !linked) vm.prefs.setApp(pkg, defaultAccount(label, accs))
+            else if (!wantReminders && linked) vm.prefs.setApp(pkg, null)
+        }
+    }
 
     Column(Modifier.fillMaxSize().background(L.bg).statusBarsPadding().navigationBarsPadding().padding(28.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -130,7 +149,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                                 "Tap + to log expense, income or transfer.",
                                 "Budgets shows what is safe to spend today.",
                                 "Optional reminders ask after you pay; you type every amount.",
-                                "If usage access is blocked: App info → ⋮ → Allow restricted settings."
+                                "Reminders start on; you can opt out."
                             ).forEachIndexed { i, line ->
                                 Row(Modifier.padding(vertical = 3.dp)) {
                                     Num("${i + 1}.", size = 14.sp, color = L.muted, modifier = Modifier.width(24.dp))
@@ -157,25 +176,18 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                         }
                         2 -> {
                             Cap("Step 3 · Payment reminders", color = L.text)
-                            Text("Get asked right after you pay.", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
-                            Text("Arthak notices only which payment app you opened — never notification text, screens or amounts. It asks expense, income or wrong call; you type the details yourself. Optional, you can skip it.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
-                            if (usageOk) Cap("Usage access granted", color = L.green)
-                            else {
-                                MonoButton("Grant usage access", { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
-                                Text("Toggle greyed out? Android restricts sideloaded apps. Open App info → ⋮ → “Allow restricted settings”, then try again.", color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
-                                MonoButton("Open App info", { openAppInfo(ctx) }, filled = false)
+                            Text("We suggest keeping this on.", color = L.text, fontSize = 24.sp, fontWeight = FontWeight.Light)
+                            Text("Arthak only sees which payment app you opened — never notification text, SMS, screens, contacts, balances or amounts. You type every detail yourself. Built as a hobby project: no account, cloud, ads or data selling.", color = L.muted, fontSize = 14.sp, lineHeight = 21.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Chip("Use reminders", wantReminders) { wantReminders = true }
+                                Chip("No thanks", !wantReminders) { wantReminders = false }
                             }
-                            if (Build.VERSION.SDK_INT >= 33) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
-                            Cap("Apps to watch", color = L.text)
-                            if (suggested.isEmpty()) Text("No payment apps detected yet. You can add some later in Settings.", color = L.muted, fontSize = 13.sp)
-                            suggested.forEach { (label, pkg) ->
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Checkbox(
-                                        apps.containsKey(pkg), { on -> vm.prefs.setApp(pkg, if (on) defaultAccount(label, accs) else null) },
-                                        colors = CheckboxDefaults.colors(checkedColor = L.accent, checkmarkColor = L.onAccent, uncheckedColor = L.muted)
-                                    )
-                                    Text(label, color = L.text, fontSize = 15.sp)
-                                }
+                            if (wantReminders) {
+                                UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
+                                if (Build.VERSION.SDK_INT >= 33 && !notifOk) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                                if (usageOk) Text("Detected payment apps added. Change them in Settings → Payment reminders.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                            } else {
+                                Text("No problem — you can turn reminders on later in Settings.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
                             }
                         }
                         else -> {
@@ -195,7 +207,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
         Spacer(Modifier.height(16.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             if (step > 0) MonoButton("Back", { step-- }, filled = false) else Spacer(Modifier.width(1.dp))
-            MonoButton(if (step == last) "Start tracking" else "Continue", { if (step == last) onDone() else step++ })
+            MonoButton(if (step == last) "Start tracking" else if (step == 2 && !wantReminders) "Continue without reminders" else "Continue", { if (step == last) onDone() else step++ })
         }
     }
 

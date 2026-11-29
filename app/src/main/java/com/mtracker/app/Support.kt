@@ -1,8 +1,10 @@
 package com.mtracker.app
 
+import android.Manifest
 import android.app.AppOpsManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Process
@@ -378,6 +380,9 @@ object Perms {
         else ao.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), c.packageName)
         return mode == AppOpsManager.MODE_ALLOWED
     }
+
+    fun notifications(c: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
     fun label(c: Context, pkg: String): String = try {
         val pm = c.packageManager
