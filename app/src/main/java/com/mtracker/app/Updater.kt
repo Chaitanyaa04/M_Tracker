@@ -20,6 +20,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -28,7 +29,10 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
-data class UpdateInfo(val tag: String, val notes: String, val apkUrl: String, val size: Long)
+data class UpdateInfo(
+    val tag: String, val notes: String, val apkUrl: String, val size: Long,
+    val prerelease: Boolean = false
+)
 
 sealed class UpdState {
     object Idle : UpdState()
@@ -69,10 +73,34 @@ object Updater {
 
     fun isNewer(tag: String, current: String): Boolean = Version.isNewer(tag, current)
 
-    suspend fun fetchLatest(c: Context): UpdateInfo? = withContext(Dispatchers.IO) {
+    private fun parseRelease(o: JSONObject): UpdateInfo? {
+        if (o.optBoolean("draft", false)) return null
+        val tag = o.optString("tag_name")
+        if (tag.isBlank()) return null
+        val assets = o.optJSONArray("assets") ?: return null
+        var url = ""; var size = 0L
+        for (i in 0 until assets.length()) {
+            val a = assets.getJSONObject(i)
+            if (a.optString("name").endsWith(".apk", true)) {
+                val dl = a.optString("browser_download_url")
+                // Only ever download from GitHub's own hosts, over HTTPS.
+                if (!isTrustedDownloadUrl(dl)) continue
+                url = dl; size = a.optLong("size"); break
+            }
+        }
+        return if (url.isEmpty()) null
+        else UpdateInfo(tag, o.optString("body"), url, size, o.optBoolean("prerelease", false))
+    }
+
+    /**
+     * Public release list only. Normal users get stable releases even while dev builds are
+     * published; developers see dev and stable releases. Newest first, as GitHub returns them.
+     */
+    suspend fun fetchReleases(c: Context, channel: String = "NORMAL", max: Int = 20): List<UpdateInfo> = withContext(Dispatchers.IO) {
         val r = repo()
-        if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext null
-        val conn = URL("https://api.github.com/repos/$r/releases/latest").openConnection() as HttpURLConnection
+        if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext emptyList()
+        val limit = max.coerceIn(1, 100)
+        val conn = URL("https://api.github.com/repos/$r/releases?per_page=$limit").openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000; conn.readTimeout = 15_000
             conn.instanceFollowRedirects = false   // never follow redirects off api.github.com
@@ -82,23 +110,25 @@ object Updater {
                 throw IllegalStateException("GitHub answered ${conn.responseCode}. Is the repository public and does it have a release?")
             }
             val body = conn.inputStream.use { readTextBounded(it, MAX_API_BYTES) }
-            val o = JSONObject(body)
-            val assets = o.optJSONArray("assets") ?: return@withContext null
-            var url = ""; var size = 0L
-            for (i in 0 until assets.length()) {
-                val a = assets.getJSONObject(i)
-                if (a.optString("name").endsWith(".apk", true)) {
-                    val dl = a.optString("browser_download_url")
-                    // Only ever download from GitHub's own hosts, over HTTPS.
-                    if (!isTrustedDownloadUrl(dl)) continue
-                    url = dl; size = a.optLong("size"); break
-                }
+            val releases = JSONArray(body)
+            val out = ArrayList<UpdateInfo>(releases.length())
+            for (i in 0 until releases.length()) {
+                val info = parseRelease(releases.getJSONObject(i)) ?: continue
+                if (channel != "DEVELOPER" && !Version.isStableRelease(info.tag, info.prerelease)) continue
+                out.add(info)
             }
-            if (url.isEmpty()) null else UpdateInfo(o.optString("tag_name"), o.optString("body"), url, size)
+            out
         } finally {
             conn.disconnect()
         }
     }
+
+    suspend fun fetchLatest(c: Context, channel: String = "NORMAL"): UpdateInfo? =
+        fetchReleases(c, channel, 10).firstOrNull()
+
+    fun canOffer(info: UpdateInfo?, channel: String, current: String): Boolean =
+        info != null && isNewer(info.tag, current) &&
+            (channel == "DEVELOPER" || Version.isStableRelease(info.tag, info.prerelease))
 
     private val TRUSTED_HOSTS = setOf(
         "github.com",
@@ -144,9 +174,10 @@ object Updater {
             val p = AppPrefs.get(app)
             if (manual) state.value = UpdState.Checking
             try {
-                val info = fetchLatest(app)
+                val channel = p.updateChannel.value
+                val info = fetchLatest(app, channel)
                 p.setLastUpdateCheck(System.currentTimeMillis())
-                if (info != null && isNewer(info.tag, BuildConfig.VERSION_NAME)) {
+                if (canOffer(info, channel, BuildConfig.VERSION_NAME)) {
                     p.setLatestTag(info.tag); state.value = UpdState.Available(info)
                 } else {
                     p.setLatestTag(""); state.value = if (manual) UpdState.UpToDate else UpdState.Idle
@@ -299,12 +330,25 @@ class UpdateWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) 
         val p = AppPrefs.get(applicationContext)
         if (!p.updateCheck.value) return Result.success()
         try {
-            val info = Updater.fetchLatest(applicationContext)
+            val channel = p.updateChannel.value
+            val releases = Updater.fetchReleases(applicationContext, channel, 20)
             p.setLastUpdateCheck(System.currentTimeMillis())
-            if (info != null && Updater.isNewer(info.tag, BuildConfig.VERSION_NAME)) {
-                p.setLatestTag(info.tag)
-                if (p.notifiedTag.value != info.tag) { ReminderNotifier.updateAvailable(applicationContext, info.tag); p.setNotifiedTag(info.tag) }
-            } else p.setLatestTag("")
+            val offered = releases.filter { Updater.canOffer(it, channel, BuildConfig.VERSION_NAME) }
+            if (offered.isEmpty()) {
+                p.setLatestTag("")
+            } else {
+                p.setLatestTag(offered.first().tag)
+                val seen = p.seenUpdateTags.value + setOfNotNull(p.notifiedTag.value.takeIf { it.isNotBlank() })
+                val unseen = offered.filterNot { it.tag in seen }
+                // Oldest first, so the newest announcement stays on top of the shade.
+                unseen.asReversed().forEach { info ->
+                    ReminderNotifier.updateAvailable(applicationContext, info.tag)
+                }
+                if (unseen.isNotEmpty()) {
+                    p.setNotifiedTag(offered.first().tag)
+                    p.markUpdateSeen(unseen.map { it.tag }.toSet())
+                }
+            }
         } catch (e: Exception) { /* offline: try again tomorrow */ }
         return Result.success()
     }

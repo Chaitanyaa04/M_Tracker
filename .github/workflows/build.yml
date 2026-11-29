@@ -2,10 +2,9 @@ name: Build & release Arthak
 
 on:
   push:
-    # TEMPORARY DEV MODE: publish every main push so testers get instant updates.
-    # Remove the branches line below to return to stable tag-only releases.
+    # Every main push is published as a prerelease for testers. Only v* tags are stable.
     branches: [main]
-    tags: ["v*"]          # push a tag like v1.3.0 to publish a stable update
+    tags: ["v*"]          # push a tag like v1.4.0 to publish a stable update
   workflow_dispatch: {}   # or run by hand for a test build
 
 concurrency:
@@ -126,13 +125,13 @@ jobs:
         with: { name: Arthak-apk, path: dist/*.apk, if-no-files-found: error }
 
       - name: Publish GitHub Release
-        # Dev mode publishes push events only; manual runs remain test builds.
+        # Dev pushes are prereleases; only v* tags are marked latest for public users.
         if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && env.HAS_KEY == 'true'
         uses: softprops/action-gh-release@c95fe1489396fe8a9eb87c0abf8aa5b2ef267fda # v2.2.1
         with:
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-{0}', steps.ver.outputs.name) }}
           name: Arthak ${{ steps.ver.outputs.name }}
-          prerelease: false
-          make_latest: true
+          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          make_latest: ${{ startsWith(github.ref, 'refs/tags/v') }}
           files: dist/*.apk
           generate_release_notes: true

@@ -86,12 +86,15 @@ object ReminderNotifier {
             .setAutoCancel(true).setContentIntent(activityPi(c, 8001, null)).build())
     }
 
+    /** Stable id per tag, so Developer channel can stack one notice per release. */
+    private fun updateId(tag: String) = 70000 + (tag.hashCode().toLong() and 0x7fffL).toInt()
+
     @SuppressLint("MissingPermission")
     fun updateAvailable(c: Context, tag: String) {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return
-        nm.notify(5, NotificationCompat.Builder(c, CH_UPDATE)
+        nm.notify(updateId(tag), NotificationCompat.Builder(c, CH_UPDATE)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle("Arthak $tag is ready")
             .setContentText("Tap to update. It takes a few seconds.")

@@ -21,4 +21,10 @@ object Version {
         }
         return false
     }
+
+    fun isDevTag(tag: String): Boolean = tag.trim().startsWith("dev-", true)
+
+    /** Normal users only see real releases; developers also see tagged dev builds. */
+    fun isStableRelease(tag: String, prerelease: Boolean): Boolean =
+        !isDevTag(tag) && !prerelease
 }

@@ -53,8 +53,11 @@ fun Context.openSafely(intent: Intent, onError: (String) -> Unit): Boolean {
     return recovered
 }
 
+/** Aligned with the 50,000-row export ceiling so a valid long-term backup can still be restored. */
+private const val MAX_LOCAL_TEXT_BYTES = 64 * 1024 * 1024
+
 /** Reads UTF-8 text from an InputStream with a strict byte cap to prevent OOM on oversized files/responses. */
-fun readTextBounded(input: InputStream, maxBytes: Int = 10 * 1024 * 1024): String {
+fun readTextBounded(input: InputStream, maxBytes: Int = MAX_LOCAL_TEXT_BYTES): String {
     val out = ByteArrayOutputStream()
     val buf = ByteArray(16 * 1024)
     var total = 0
@@ -130,10 +133,13 @@ class AppPrefs private constructor(c: Context) {
     val liveDetect = MutableStateFlow(sp.getBoolean("live", false))          // instant detection needs a status notification
     val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
     val updateCheck = MutableStateFlow(sp.getBoolean("updcheck", true))
-    val updateRepo = MutableStateFlow(sp.getString("updrepo", "") ?: "")
+    /** NORMAL sees stable releases only; DEVELOPER also sees dev builds. Default is NORMAL. */
+    val updateChannel = MutableStateFlow(if (sp.getString("updchannel", "NORMAL") == "DEVELOPER") "DEVELOPER" else "NORMAL")
     val latestTag = MutableStateFlow(sp.getString("latesttag", "") ?: "")
     val lastUpdateCheck = MutableStateFlow(sp.getLong("lastupd", 0L))
     val notifiedTag = MutableStateFlow(sp.getString("notifiedtag", "") ?: "")
+    /** Tags already announced, so dev channel does not repeat notifications on every check. */
+    val seenUpdateTags = MutableStateFlow(loadEncodedSet("seenupd"))
     val defaultHeadsSeededV6 = MutableStateFlow(sp.getBoolean("headsseedv6", false))
     val showDailyCard = MutableStateFlow(sp.getBoolean("dailycard", false))   // off by default
     val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread unspent budget
@@ -263,10 +269,20 @@ class AppPrefs private constructor(c: Context) {
     fun setLive(v: Boolean) { liveDetect.value = v; sp.edit().putBoolean("live", v).apply() }
     fun setLastScan(v: Long) { lastScan.value = v; sp.edit().putLong("lastscan", v).apply() }
     fun setUpdateCheck(v: Boolean) { updateCheck.value = v; sp.edit().putBoolean("updcheck", v).apply() }
-    fun setUpdateRepo(v: String) { updateRepo.value = v.trim(); sp.edit().putString("updrepo", v.trim()).apply() }
+    fun setUpdateChannel(v: String) {
+        val value = if (v == "DEVELOPER") "DEVELOPER" else "NORMAL"
+        updateChannel.value = value
+        sp.edit().putString("updchannel", value).apply()
+    }
     fun setLatestTag(v: String) { latestTag.value = v; sp.edit().putString("latesttag", v).apply() }
     fun setLastUpdateCheck(v: Long) { lastUpdateCheck.value = v; sp.edit().putLong("lastupd", v).apply() }
     fun setNotifiedTag(v: String) { notifiedTag.value = v; sp.edit().putString("notifiedtag", v).apply() }
+    fun markUpdateSeen(tags: Set<String>) {
+        if (tags.isEmpty()) return
+        val next = seenUpdateTags.value + tags
+        seenUpdateTags.value = next
+        sp.edit().putString("seenupd", next.joinToString(";") { Uri.encode(it) }).apply()
+    }
     fun setDefaultHeadsSeededV6(v: Boolean) { defaultHeadsSeededV6.value = v; sp.edit().putBoolean("headsseedv6", v).apply() }
     fun setShowDailyCard(v: Boolean) { showDailyCard.value = v; sp.edit().putBoolean("dailycard", v).apply() }
     fun setAdjustedDaily(v: Boolean) { adjustedDaily.value = v; sp.edit().putBoolean("adjustdaily", v).apply() }

@@ -13,6 +13,7 @@ android {
         applicationId = "com.mtracker.app"
         minSdk = 30
         targetSdk = 34
+        // Local placeholders only. CI always passes real values; never publish a local artifact.
         versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 3
         versionName = (project.findProperty("versionName") as String?) ?: "1.2.0"
         // owner/repo to look for updates in; GitHub Actions fills this in automatically

@@ -849,7 +849,9 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                     MonoButton(if (hasPass) "Change passphrase" else "Set passphrase", {
                         onConfirm("Manage backup passphrase") { showPassDialog = true }
                     }, filled = !hasPass)
-                    MonoButton(if (folder.isBlank()) "Choose folder" else "Change folder", { tree.launch(null) }, filled = false)
+                    MonoButton(if (folder.isBlank()) "Choose folder" else "Change folder", {
+                        onConfirm("Change backup folder") { tree.launch(null) }
+                    }, filled = false)
                 }
                 MonoButton("Back up now", { vm.backupNow(onMsg) })
                 SwitchRow("Automatic daily backup", auto) { enable ->
@@ -1179,6 +1181,7 @@ private fun UpdatesPage(
     val p = vm.prefs
     val st by Updater.state.collectAsState()
     val auto by p.updateCheck.collectAsState()
+    val channel by p.updateChannel.collectAsState()
     LaunchedEffect(Unit) { Updater.check(ctx, manual = true) }
     SubPage("App updates", onBack) {
         item {
@@ -1207,7 +1210,24 @@ private fun UpdatesPage(
                     }
                 }
                 MonoButton("Check now", { Updater.check(ctx, manual = true) }, filled = false)
-                SwitchRow("Check for updates daily and tell me", auto) { p.setUpdateCheck(it); UpdateScheduler.sync(ctx) }
+                SwitchRow("Check for updates daily and tell me", auto) { enabled ->
+                    p.setUpdateCheck(enabled)
+                    UpdateScheduler.sync(ctx)
+                    if (!enabled) { p.setLatestTag(""); Updater.state.value = UpdState.Idle }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CapInfo("Update channel", "Normal gets stable releases. Developer also gets dev builds.", color = L.text)
+                    SegmentedChoice(
+                        labels = listOf("Normal", "Developer"),
+                        selected = if (channel == "DEVELOPER") 1 else 0,
+                        onSelect = {
+                            p.setUpdateChannel(if (it == 0) "NORMAL" else "DEVELOPER")
+                            UpdateScheduler.sync(ctx)
+                            Updater.check(ctx, manual = true)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Cap("Update source", color = L.text)
