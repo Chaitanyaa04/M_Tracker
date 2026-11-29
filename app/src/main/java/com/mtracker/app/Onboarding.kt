@@ -114,10 +114,29 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                     when (s) {
                         0 -> {
-                            BrandMark(72.dp)
+                            BrandMark(64.dp)
                             Text("Every rupee, tracked on your phone only.", color = L.text, fontSize = 28.sp, fontWeight = FontWeight.Light, lineHeight = 34.sp)
-                            Text("No account, no cloud, no ads. Your money data never leaves this device. The internet is used only to fetch app updates.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
-                            Text("It’s built so logging takes five seconds: a quick keypad, one-tap repeats, reminders after you pay, and a nightly check-in so nothing slips.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
+                            Text("No account, no cloud, no ads. Internet is used only for app updates.", color = L.muted, fontSize = 15.sp, lineHeight = 22.sp)
+                            Hairline()
+                            Cap("What Arthak is", color = L.text)
+                            Text(
+                                "A private daily ledger for expenses, income, splits and budgets. Built for quick logging — not bank sync, auto-payments or cloud accounts.",
+                                color = L.text, fontSize = 14.sp, lineHeight = 20.sp
+                            )
+                            Hairline()
+                            Cap("Quick walkthrough", color = L.text)
+                            listOf(
+                                "Set your account balances — next step.",
+                                "Tap + to log expense, income or transfer.",
+                                "Budgets shows what is safe to spend today.",
+                                "Optional reminders ask after you pay; you type every amount.",
+                                "If usage access is blocked: App info → ⋮ → Allow restricted settings."
+                            ).forEachIndexed { i, line ->
+                                Row(Modifier.padding(vertical = 3.dp)) {
+                                    Num("${i + 1}.", size = 14.sp, color = L.muted, modifier = Modifier.width(24.dp))
+                                    Text(line, color = L.text, fontSize = 14.sp, lineHeight = 20.sp)
+                                }
+                            }
                         }
                         1 -> {
                             Cap("Step 2 · Accounts", color = L.text)
