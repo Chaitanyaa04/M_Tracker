@@ -48,13 +48,13 @@ Afterwards, the app checks GitHub daily and on resume. The update source is pinn
 
 ## Share with friends
 
-Use this permanent link—it always downloads the newest stable APK without opening GitHub:
+Use this permanent link—it always downloads the newest stable APK without a GitHub login or GitHub page:
 
 ```text
-https://github.com/Chaitanyaa04/M_Tracker/releases/latest/download/Arthak-latest.apk
+https://chaitanyaa04.github.io/M_Tracker/Arthak-latest.apk
 ```
 
-The app also has **Settings → App & help → Share Arthak** to send the same link.
+It is served from a public GitHub Pages site, so friends only see a plain file download. The app also has **Settings → App & help → Share Arthak** to send the same link.
 
 ## Themes
 

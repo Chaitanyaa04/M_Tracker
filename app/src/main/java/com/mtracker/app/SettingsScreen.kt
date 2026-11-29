@@ -80,7 +80,7 @@ import java.util.Locale
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-private const val ARTHAK_SHARE_URL = "https://github.com/Chaitanyaa04/M_Tracker/releases/latest/download/Arthak-latest.apk"
+private const val ARTHAK_SHARE_URL = "https://chaitanyaa04.github.io/M_Tracker/Arthak-latest.apk"
 
 private fun shareArthak(c: Context) {
     val text = "Arthak — private offline expense tracker\n$ARTHAK_SHARE_URL"
