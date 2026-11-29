@@ -185,11 +185,14 @@ fun LedgerScreen(
                 val heroOut = heroList.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
                 val heroInc = heroList.filter { it.type == "INCOME" }.sumOf { it.amount }
                 NetHero("Balance", heroInc - heroOut, heroOut, heroInc, paren)
-                if (period == "TODAY" && showDaily && safeToday != null && !searching) {
+                if (period == "TODAY" && safeToday != null && !searching) {
                     Spacer(Modifier.height(10.dp))
-                    SafeStrip(safeToday - spentToday, safeToday, spentToday, daysLeft, adjusted) {
+                    if (showDaily) SafeStrip(safeToday - spentToday, safeToday, spentToday, daysLeft, adjusted) {
                         vm.prefs.setAdjustedDaily(it)
-                    }
+                    } else Text(
+                        "Daily card hidden. Turn it on in Settings → Appearance.",
+                        color = L.muted, fontSize = 12.sp
+                    )
                 }
                 if (searching) {
                     Spacer(Modifier.height(12.dp))

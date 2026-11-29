@@ -146,7 +146,8 @@ class AppPrefs private constructor(c: Context) {
     /** Tags already announced, so dev channel does not repeat notifications on every check. */
     val seenUpdateTags = MutableStateFlow(loadEncodedSet("seenupd"))
     val defaultHeadsSeededV6 = MutableStateFlow(sp.getBoolean("headsseedv6", false))
-    val showDailyCard = MutableStateFlow(sp.getBoolean("dailycard", false))   // off by default
+    /** Daily guide is on until the user explicitly hides it; old installs had no key at all. */
+    val showDailyCard = MutableStateFlow(if (sp.contains("dailycard")) sp.getBoolean("dailycard", false) else true)
     val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread unspent budget
     val budgetView = MutableStateFlow(if (sp.getString("budgetview", "DAY") == "MONTH") "MONTH" else "DAY")
     /** One layout per entry view. Installs that had customised the old shared layout keep it. */

@@ -1241,7 +1241,7 @@ private fun UpdatesPage(
                             UpdateScheduler.sync(ctx)
                             Updater.check(ctx, manual = true)
                         },
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth(), fill = true
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -296,14 +296,15 @@ fun SheetSection(label: String, info: String? = null, content: @Composable Colum
 @Composable
 fun SegmentedChoice(
     labels: List<String>, selected: Int, onSelect: (Int) -> Unit,
-    modifier: Modifier = Modifier, compact: Boolean = false
+    modifier: Modifier = Modifier, compact: Boolean = false, fill: Boolean = false
 ) {
     val shape = RoundedCornerShape(11.dp)
     Row(modifier.clip(shape).background(L.bg).border(1.dp, L.border, shape)) {
         labels.forEachIndexed { i, label ->
             val active = i == selected
             Box(
-                Modifier.weight(1f).clip(shape).background(if (active) L.accent else Color.Transparent)
+                Modifier.then(if (fill) Modifier.weight(1f) else Modifier)
+                    .clip(shape).background(if (active) L.accent else Color.Transparent)
                     .tactile { onSelect(i) }
                     .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
                 contentAlignment = Alignment.Center

@@ -34,8 +34,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -174,7 +176,6 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     }
     var draggingId by remember { mutableLongStateOf(0L) }
     var dragDx by remember { mutableFloatStateOf(0f) }
-    var steps by remember { mutableIntStateOf(0) }
     // Reorder locally first: cards slide immediately, and the saved order is written once on release.
     var dragOrder by remember { mutableStateOf<List<Long>>(emptyList()) }
     val reordering = draggingId != 0L
@@ -211,15 +212,17 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     val cur = shown.firstOrNull { it.id == selectedId }
     val currentIndex = if (selectedId == 0L) shown.size else shown.indexOfFirst { it.id == selectedId }.let { if (it < 0) 0 else it }
 
-    fun moveLocal(id: Long, delta: Int) {
-        if (delta == 0) return
+    /** Returns the slots actually moved, so edge stops never consume the drag distance. */
+    fun moveLocal(id: Long, delta: Int): Int {
+        if (delta == 0) return 0
         val ids = (if (dragOrder.isEmpty()) shown.map { it.id } else dragOrder).toMutableList()
         val from = ids.indexOfFirst { it == id }
-        if (from < 0 || ids.size < 2) return
+        if (from < 0 || ids.size < 2) return 0
         val to = (from + delta).coerceIn(0, ids.lastIndex)
-        if (from == to) return
+        if (from == to) return 0
         ids.add(to, ids.removeAt(from))
         dragOrder = ids
+        return to - from
     }
 
     LazyColumn(modifier.fillMaxSize()) {
@@ -250,6 +253,9 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val cardWidth = maxWidth - 48.dp
                 val slotPx = with(LocalDensity.current) { (cardWidth + 12.dp).toPx() }
+                val liftPx = with(LocalDensity.current) { 12.dp.toPx() }
+                val haptic = LocalHapticFeedback.current
+                val allowHaptic = LocalHaptics.current
                 val snap = rememberSnapFlingBehavior(listState)
                 LazyRow(
                     state = listState,
@@ -270,16 +276,15 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                                     val s = if (held) 1.03f else 1f
                                     scaleX = s
                                     scaleY = s
+                                    shadowElevation = if (held) liftPx else 0f
                                 }
                                 .pointerInput(a.id, slotPx, accs.map { it.id }) {
-                                    var start = 0
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
-                                            start = accs.indexOfFirst { it.id == a.id }
                                             dragOrder = accs.map { it.id }
                                             draggingId = a.id
                                             dragDx = 0f
-                                            steps = 0
+                                            if (allowHaptic) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         },
                                         onDragEnd = {
                                             val committed = dragOrder
@@ -288,7 +293,6 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                                             val target = committed.indexOfFirst { it == a.id }
                                             draggingId = 0L
                                             dragDx = 0f
-                                            steps = 0
                                             if (target >= 0) {
                                                 settling = true
                                                 scope.launch {
@@ -302,21 +306,20 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                                             dragOrder = emptyList()
                                             draggingId = 0L
                                             dragDx = 0f
-                                            steps = 0
                                         }
                                     ) { change, drag ->
                                         change.consume()
                                         dragDx += drag.x
-                                        val count = dragOrder.size.coerceAtLeast(1)
-                                        val wanted = (dragDx / slotPx).roundToInt().coerceIn(
-                                            -start.coerceAtLeast(0),
-                                            (count - 1 - start).coerceAtLeast(0)
-                                        )
-                                        if (wanted != steps) {
-                                            moveLocal(a.id, wanted - steps)
-                                            dragDx -= (wanted - steps) * slotPx
-                                            steps = wanted
+                                        val wanted = (dragDx / slotPx).roundToInt()
+                                        if (wanted != 0) {
+                                            val moved = moveLocal(a.id, wanted)
+                                            if (moved != 0) {
+                                                dragDx -= moved * slotPx
+                                                if (allowHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            }
                                         }
+                                        // Keep the held card under the finger instead of drifting at an edge.
+                                        dragDx = dragDx.coerceIn(-slotPx / 2f, slotPx / 2f)
                                     }
                                 }
                         ) {
