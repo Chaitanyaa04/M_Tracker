@@ -709,7 +709,6 @@ fun AddEditTransactionSheet(
                         CapInfo("Head", "Each head has its own icon and colour. … opens every head.",
                             color = L.text, required = true)
                     }
-                    Cap("Change", Modifier.clickable { showHeads = true }.padding(8.dp), color = L.accent)
                 }
                 HeadStrip(stripHeads, category,
                     onPick = { category = it; catTouched = true }, onMore = { showHeads = true })
@@ -871,6 +870,12 @@ fun AddEditTransactionSheet(
     )
     val mainFields = layout.order.filter { placement(it) == EntryPlacement.SHOW }
     val moreFields = layout.order.filter { placement(it) == EntryPlacement.MORE }
+    // One header per section, in a fixed order, so the saved field order never leaves stray labels.
+    val moreSections = listOf(
+        "People" to listOf(EntryForm.FOR),
+        "Details" to listOf(EntryForm.TAG, EntryForm.DATE, EntryForm.EXCLUDE),
+        "Schedule" to listOf(EntryForm.REPEAT)
+    ).map { label -> label.first to moreFields.filter { it in label.second } }.filter { it.second.isNotEmpty() }
     // A hidden field reappears only when the entry cannot be saved without it.
     val neededFields = layout.order.filter { key ->
         placement(key) == EntryPlacement.HIDE && when (key) {
@@ -969,7 +974,11 @@ fun AddEditTransactionSheet(
                         Column(
                             Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            moreFields.forEach { key -> renderers[key]?.invoke() }
+                            moreSections.forEachIndexed { index, (label, keys) ->
+                                if (index > 0) Hairline()
+                                Cap(label, color = L.accent)
+                                keys.forEach { key -> renderers[key]?.invoke() }
+                            }
                         }
                     }
                 }
@@ -1026,22 +1035,23 @@ fun AddEditTransactionSheet(
 
     if (addingPerson) {
         var nm by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { addingPerson = false }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap("Add a person", color = L.text) },
-            text = { Field("Name", nm, { nm = it.take(100) }) },
-            confirmButton = {
-                TextButton({
+        AppSheet(onDismiss = { addingPerson = false }, heightFraction = 0.44f) {
+            SheetHeader("Add a person", "Only a name is needed to start", { addingPerson = false })
+            SheetSection("Name", "Stored locally with your ledger.") {
+                Field("Name", nm, { nm = it.take(100) })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { addingPerson = false }, Modifier.weight(1f), filled = false)
+                MonoButton("Add", {
                     if (nm.isNotBlank()) onAddPerson(nm.trim()) { id ->
                         peopleSel = peopleSel + id
                         if (forMode == ForMode.ME) forMode = ForMode.OWES
                     }
                     addingPerson = false
                     showFor = false
-                }) { Text("Add") }
-            },
-            dismissButton = { TextButton({ addingPerson = false }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f), enabled = nm.isNotBlank())
+            }
+        }
     }
 
     if (showFor && type == "EXPENSE") ForSheet(

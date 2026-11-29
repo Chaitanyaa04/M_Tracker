@@ -73,7 +73,7 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     var cTo by rememberSaveable { mutableLongStateOf(0L) }
     var showRange by remember { mutableStateOf(false) }
     var period by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
-    var flowMode by rememberSaveable { mutableIntStateOf(0) }
+    var flowMode by rememberSaveable { mutableIntStateOf(FLOW_WEEK) }
     val ranges = listOf("1M" to 1, "3M" to 3, "6M" to 6, "1Y" to 12, "All" to 0)
 
     val (lo, hi) = if (range == 5 && cTo != 0L) cFrom to cTo
@@ -146,6 +146,8 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             Hairline()
         }
+        // Cash flow is the quickest answer to "where did my money go?", so keep it up front.
+        item { CashFlow(txns, flowMode, { flowMode = it }, { l, a, b -> period = Triple(l, a, b) }) }
         item {
             Column(Modifier.padding(24.dp, 20.dp)) {
                 Cap("What stands out", color = L.text)
@@ -213,7 +215,6 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
             WeekdayPattern(weekdayAvgs)
             Hairline()
         }
-        item { CashFlow(txns, flowMode, { flowMode = it }, { l, a, b -> period = Triple(l, a, b) }) }
         item { Ranked("Spend by head", cats, heads = true) }
         item { Ranked("Top merchants", merchants) }
         item { Ranked("Spend by tag", tags) }
@@ -353,34 +354,54 @@ fun TrendChart(v: List<Double>) {
 
 private data class FlowRow(val label: String, val date: String, val value: Double, val range: Pair<Long, Long>)
 
+private const val FLOW_DAY = 0
+private const val FLOW_MONTH = 1   // kept so existing saved preference still means Month
+private const val FLOW_WEEK = 2
+
 @Composable
 fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (String, Long, Long) -> Unit) {
     val flows = remember(txns) { txns.filter { it.type == "EXPENSE" || it.type == "INCOME" } }
     fun net(a: Long, b: Long) = flows.filter { it.date >= a && it.date < b }.sumOf { if (it.type == "INCOME") it.amount else -it.myAmount }
-    val rows: List<FlowRow> = if (mode == 0) (0..6).map { k ->
-        val day = LocalDate.now().minusDays(k.toLong())
-        val a = dayMillis(day); val b = dayMillis(day.plusDays(1))
-        FlowRow(
-            day.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)),
-            day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)),
-            net(a, b), a to b
-        )
-    } else (0..5).map { k ->
-        val month = LocalDate.now().withDayOfMonth(1).minusMonths(k.toLong())
-        val a = dayMillis(month); val b = dayMillis(month.plusMonths(1))
-        FlowRow(
-            month.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)),
-            month.format(DateTimeFormatter.ofPattern("yyyy", Locale.ENGLISH)),
-            net(a, b), a to b
-        )
+    val rows: List<FlowRow> = when (mode) {
+        FLOW_WEEK -> (0..5).map { k ->
+            val now = LocalDate.now()
+            val monday = now.minusDays((now.dayOfWeek.value - 1).toLong()).minusWeeks(k.toLong())
+            val a = dayMillis(monday); val b = dayMillis(monday.plusWeeks(1))
+            FlowRow(
+                "Week",
+                "${monday.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))} – " +
+                    monday.plusDays(6).format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)),
+                net(a, b), a to b
+            )
+        }
+        FLOW_MONTH -> (0..5).map { k ->
+            val month = LocalDate.now().withDayOfMonth(1).minusMonths(k.toLong())
+            val a = dayMillis(month); val b = dayMillis(month.plusMonths(1))
+            FlowRow(
+                month.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)),
+                month.format(DateTimeFormatter.ofPattern("yyyy", Locale.ENGLISH)),
+                net(a, b), a to b
+            )
+        }
+        else -> (0..6).map { k ->
+            val day = LocalDate.now().minusDays(k.toLong())
+            val a = dayMillis(day); val b = dayMillis(day.plusDays(1))
+            FlowRow(
+                day.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)),
+                day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)),
+                net(a, b), a to b
+            )
+        }
     }
     Column {
         Row(Modifier.fillMaxWidth().padding(24.dp, 24.dp, 24.dp, 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
             Cap("Cash flow · tap for details", color = L.text)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Chip("Day", mode == 0) { onMode(0) }
-                Chip("Month", mode == 1) { onMode(1) }
-            }
+            SegmentedChoice(
+                labels = listOf("Day", "Week", "Month"),
+                selected = when (mode) { FLOW_WEEK -> 1; FLOW_MONTH -> 2; else -> 0 },
+                onSelect = { onMode(when (it) { 1 -> FLOW_WEEK; 2 -> FLOW_MONTH; else -> FLOW_DAY }) },
+                compact = true
+            )
         }
         Hairline()
         rows.forEach { row ->

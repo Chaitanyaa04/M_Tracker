@@ -6,9 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
-import android.provider.Settings
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.PeriodicWorkRequestBuilder
@@ -121,7 +119,7 @@ object Updater {
         }
     }
 
-    /** Developer channel sees tagged dev builds and stable releases. */
+    /** Developer channel sees tagged dev builds and stable releases, ordered by version not publish time. */
     suspend fun fetchReleases(c: Context, channel: String = "NORMAL", max: Int = 20): List<UpdateInfo> = withContext(Dispatchers.IO) {
         val r = repo()
         if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext emptyList()
@@ -133,6 +131,11 @@ object Updater {
             if (channel != "DEVELOPER" && !Version.isStableRelease(info.tag, info.prerelease)) continue
             out.add(info)
         }
+        out.sortWith { a, b -> when {
+            Version.isNewer(a.tag, b.tag) -> -1
+            Version.isNewer(b.tag, a.tag) -> 1
+            else -> 0
+        } }
         out
     }
 
@@ -218,10 +221,8 @@ object Updater {
 
     fun downloadAndInstall(c: Context, info: UpdateInfo) {
         val app = c.applicationContext
-        if (!app.packageManager.canRequestPackageInstalls()) {
-            val opened = app.openSafely(
-                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + app.packageName))
-            ) { msg -> state.value = UpdState.Error(msg) }
+        if (!Perms.canInstallApps(app)) {
+            val opened = app.openSafely(Perms.installSettings(app)) { msg -> state.value = UpdState.Error(msg) }
             if (!opened) return
             state.value = UpdState.Error("Allow “Install unknown apps” for Arthak, then tap Update again.")
             return
@@ -271,6 +272,8 @@ object Updater {
                 file?.delete()
                 state.value = UpdState.Error("Download failed: ${e.message}")
             } finally {
+                // Bytes are already inside the installer session; never leave a stale APK in cache.
+                file?.delete()
                 conn?.disconnect()
             }
         }

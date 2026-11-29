@@ -16,17 +16,14 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import java.time.LocalDate
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -180,6 +178,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     // Reorder locally first: cards slide immediately, and the saved order is written once on release.
     var dragOrder by remember { mutableStateOf<List<Long>>(emptyList()) }
     val reordering = draggingId != 0L
+    var settling by remember { mutableStateOf(false) }
     val shown = remember(accs, dragOrder) {
         if (dragOrder.isEmpty()) accs
         else {
@@ -197,13 +196,11 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     // make Edit / Recent point at a different account.
     LaunchedEffect(shown) {
         if (dragOrder.isNotEmpty() && accs.map { it.id } == dragOrder) dragOrder = emptyList()
-        if (selectedId == -1L) selectedId = shown.firstOrNull()?.id ?: 0L
-        val target = shown.indexOfFirst { it.id == selectedId }
-        if (!reordering && target >= 0 && listState.firstVisibleItemIndex != target)
-            listState.animateScrollToItem(target)
+        if (selectedId !in shown.map { it.id }) selectedId = shown.firstOrNull()?.id ?: 0L
     }
     LaunchedEffect(listState.firstVisibleItemIndex) {
-        selectedId = shown.getOrNull(listState.firstVisibleItemIndex)?.id ?: 0L
+        if (!reordering && !settling && dragOrder.isEmpty())
+            selectedId = shown.getOrNull(listState.firstVisibleItemIndex)?.id ?: 0L
     }
     fun m(s: String) = if (hide) "••••••" else s
     fun total(type: String) = accs.filter { it.type == type }.sumOf { bal[it.id] ?: 0.0 }
@@ -267,32 +264,38 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                             Modifier.width(cardWidth)
                                 // Neighbours slide to their new place; the held card must stay under the finger.
                                 .then(if (held) Modifier else Modifier.animateItemPlacement())
+                                .zIndex(if (held) 1f else 0f)
                                 .graphicsLayer {
                                     translationX = if (held) dragDx else 0f
                                     val s = if (held) 1.03f else 1f
                                     scaleX = s
                                     scaleY = s
                                 }
-                                .pointerInput(a.id, slotPx) {
+                                .pointerInput(a.id, slotPx, accs.map { it.id }) {
                                     var start = 0
                                     detectDragGesturesAfterLongPress(
                                         onDragStart = {
-                                            start = shown.indexOfFirst { it.id == a.id }
-                                            dragOrder = shown.map { it.id }
+                                            start = accs.indexOfFirst { it.id == a.id }
+                                            dragOrder = accs.map { it.id }
                                             draggingId = a.id
                                             dragDx = 0f
                                             steps = 0
                                         },
                                         onDragEnd = {
                                             val committed = dragOrder
-                                            if (committed.isNotEmpty()) vm.prefs.setAccountOrder(committed)
+                                            if (committed.isNotEmpty() && committed != accs.map { it.id })
+                                                vm.prefs.setAccountOrder(committed)
                                             val target = committed.indexOfFirst { it == a.id }
                                             draggingId = 0L
                                             dragDx = 0f
                                             steps = 0
-                                            if (target >= 0) scope.launch {
-                                                listState.animateScrollToItem(target)
-                                                selectedId = a.id
+                                            if (target >= 0) {
+                                                settling = true
+                                                scope.launch {
+                                                    listState.animateScrollToItem(target)
+                                                    selectedId = a.id
+                                                    settling = false
+                                                }
                                             }
                                         },
                                         onDragCancel = {
@@ -304,9 +307,10 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                                     ) { change, drag ->
                                         change.consume()
                                         dragDx += drag.x
+                                        val count = dragOrder.size.coerceAtLeast(1)
                                         val wanted = (dragDx / slotPx).roundToInt().coerceIn(
                                             -start.coerceAtLeast(0),
-                                            (shown.size - 1 - start).coerceAtLeast(0)
+                                            (count - 1 - start).coerceAtLeast(0)
                                         )
                                         if (wanted != steps) {
                                             moveLocal(a.id, wanted - steps)
@@ -373,14 +377,18 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
         item { Spacer(Modifier.height(110.dp)) }
     }
 
-    if (adding) AccountDialog(null, { adding = false }, { vm.saveAccount(it); adding = false }, {})
+    if (adding) AccountDialog(null, { adding = false }, { saved, _ -> vm.saveAccount(saved); adding = false }, {})
     editing?.let { a ->
         AccountDialog(
             a, { editing = null },
-            { vm.saveAccount(it); editing = null },
+            { saved, target ->
+                if (target == null) vm.saveAccount(saved)
+                else vm.saveAccount(saved, target) { _, msg -> onMsg(msg) }
+                editing = null
+            },
             { deleteCandidate = a; editing = null },
             currentBalance = bal[a.id] ?: 0.0,
-            onAdjust = { target -> vm.adjustBalance(a.id, target) { _, msg -> onMsg(msg) }; editing = null }
+            reconcile = true
         )
     }
     deleteCandidate?.let { a ->
@@ -394,19 +402,32 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
 
 @Composable
 fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface,
-        title = { Cap("Delete ${account.name}?", color = L.text) },
-        text = { Text("Its ordinary transactions are moved to the Recycle Bin, so they can be restored later. Settlement records stay in your history so group and event debts keep their money trail. The account itself is archived and hidden from pickers. Repeating entries and pending prompts for this account will be removed.", color = L.muted, fontSize = 13.sp) },
-        confirmButton = { TextButton(onConfirm) { Text("Delete", color = L.red) } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.52f) {
+        SheetHeader("Delete ${account.name}?", "Ordinary transactions go to the Recycle Bin; other changes are permanent", onDismiss)
+        SheetSection("What happens", "Nothing is destroyed silently.") {
+            Text(
+                "Ordinary transactions move to the Recycle Bin, so they can be restored later. Settlement records stay in your history so group and event debts keep their money trail. The account is archived and hidden from pickers. Repeating entries and pending prompts for this account will be removed.",
+                color = L.muted, fontSize = 13.sp, lineHeight = 19.sp
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Delete", onConfirm, Modifier.weight(1f), danger = true)
+        }
+    }
+}
+
+/** Allows a leading minus so a card's owed balance can be reconciled too. */
+private fun cleanSignedAmount(s: String): String {
+    val negative = s.trimStart().startsWith("-")
+    val body = cleanAmount(s).replace("-", "")
+    return if (negative && body.isNotBlank() && body != "0") "-$body" else body
 }
 
 @Composable
 fun AccountDialog(
-    account: Account?, onDismiss: () -> Unit, onSave: (Account) -> Unit, onDelete: () -> Unit,
-    currentBalance: Double = 0.0, onAdjust: ((Double) -> Unit)? = null
+    account: Account?, onDismiss: () -> Unit, onSave: (Account, Double?) -> Unit, onDelete: () -> Unit,
+    currentBalance: Double = 0.0, reconcile: Boolean = false
 ) {
     var name by remember { mutableStateOf(account?.name ?: "") }
     var type by remember { mutableStateOf(account?.type ?: "BANK") }
@@ -420,83 +441,83 @@ fun AccountDialog(
         mutableStateOf(account?.let { fmtAmt(if (it.type == "CARD") -it.openingBalance else it.openingBalance) } ?: "")
     }
     var actualText by remember(account?.id, currentBalance) {
-        mutableStateOf(if (account == null) "" else fmtAmt(currentBalance))
+        mutableStateOf(if (account == null || !reconcile) "" else fmtAmt(currentBalance))
     }
     val actualTarget = actualText.toDoubleOrNull()
-    val balanceGap = if (account != null && onAdjust != null) actualTarget?.let { round2(it - currentBalance) } else null
+    val balanceGap = if (reconcile) actualTarget?.let { round2(it - currentBalance) } else null
     val canAdjust = balanceGap != null && abs(balanceGap) >= 0.005
     val openLabel = if (type == "CARD") "Amount owed (INR)" else "Opening balance (INR)"
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-        title = { Cap(if (account == null) "New account" else "Edit account", color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Field("Name", name, { name = it })
-                CapInfo(
-                    "Type",
-                    "Bank, cash and card change how balances are grouped. Wallet / UPI are the same here; cards store what you owe.",
-                    color = L.text
+    val typeHint = when (type) {
+        "BANK" -> "Savings or current account. A negative balance is allowed."
+        "CASH" -> "Money you carry. No special rules."
+        "CARD" -> "Enter the amount owed. A negative balance means you owe the card."
+        "WALLET", "UPI" -> "UPI apps and prepaid wallets behave the same: a plain balance."
+        else -> "Your own label. It stays inside your backup."
+    }
+    fun builtAccount(): Account {
+        val v = openingText.toDoubleOrNull() ?: 0.0
+        val savedType = if (type == "CUSTOM") customAccountType(customType) else type
+        return Account(account?.id ?: 0, name.trim(), savedType, if (savedType == "CARD") -abs(v) else v,
+            color, archived, isDefault && !archived)
+    }
+    AppSheet(onDismiss = onDismiss) {
+        SheetHeader(
+            title = if (account == null) "New account" else "Edit account",
+            subtitle = if (account == null) "Set up where your money lives" else "Details, balance and visibility",
+            onDismiss = onDismiss,
+            onDelete = if (account != null) onDelete else null
+        )
+        if (name.isBlank()) Text("Add a name to save this account.", color = L.red, fontSize = 12.sp)
+
+        SheetSection("Identity", "How this account reads across Arthak.") {
+            Field("Name", name, { name = it })
+            Picker("Type", typeName(type), ACCOUNT_TYPES, { type = it })
+            Text(typeHint, color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
+            if (type == "CUSTOM") Field("Custom type (e.g. Gold)", customType, { customType = it })
+        }
+
+        SheetSection(
+            "Balance",
+            if (reconcile) "Starting figure and today's real-world balance." else "Starting figure for this account."
+        ) {
+            Field(openLabel, openingText, { openingText = cleanSignedAmount(it) }, kb = KeyboardType.Decimal)
+            if (reconcile) {
+                Hairline()
+                CapInfo("Current balance", "Save or Save balance; the difference goes under Suspense.", color = L.text)
+                Field("Actual balance (₹)", actualText, { actualText = cleanSignedAmount(it) }, kb = KeyboardType.Decimal)
+                Num(
+                    if (canAdjust && balanceGap != null)
+                        "Will ${if (balanceGap > 0) "add" else "cut"} ${inr(abs(balanceGap))} under Suspense."
+                    else "No change yet.",
+                    size = 12.sp, color = L.muted
                 )
-                Picker("", typeName(type), ACCOUNT_TYPES, { type = it })
-                Text(
-                    when (type) {
-                        "BANK" -> "Savings or current account. Balance can go negative only if you enter it that way."
-                        "CASH" -> "Money you carry. No special rules."
-                        "CARD" -> "Enter the amount owed. A negative balance means you owe the card."
-                        "WALLET", "UPI" -> "UPI apps and prepaid wallets behave the same: a plain balance."
-                        else -> "Your own label. No special rules, and it stays inside your backup."
-                    }, color = L.muted, fontSize = 12.sp
-                )
-                if (type == "CUSTOM") Field("Custom type (e.g. Gold)", customType, { customType = it })
-                Field(openLabel, openingText, { openingText = it }, kb = KeyboardType.Decimal)
-                if (account != null && onAdjust != null) {
-                    CapInfo(
-                        "Current balance",
-                        "Enter what you actually have. Use Save balance; the difference goes under Suspense.",
-                        color = L.text
-                    )
-                    Field("Actual balance (₹)", actualText, { actualText = cleanAmount(it) }, kb = KeyboardType.Decimal)
-                    Num(
-                        if (canAdjust && balanceGap != null)
-                            "Will ${if (balanceGap > 0) "add" else "cut"} ${inr(abs(balanceGap))} under Suspense."
-                        else "No change yet.",
-                        size = 12.sp, color = L.muted
-                    )
-                    TextButton(enabled = canAdjust, onClick = {
-                        if (canAdjust && actualTarget != null) onAdjust?.invoke(round2(actualTarget))
-                    }) { Text("Save balance", color = if (canAdjust) L.accent else L.muted) }
-                }
-                SwitchRow("Use as default account", isDefault) { isDefault = it }
-                SwitchRow("Archive (hide from pickers)", archived) { archived = it }
-                Cap("Card colour", color = L.text)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                    CARD_COLORS.forEachIndexed { i, c ->
-                        Box(
-                            Modifier.size(32.dp).background(c, CircleShape)
-                                .border(if (i == color) 2.dp else 1.dp, if (i == color) L.text else L.border, CircleShape)
-                                .clickable { color = i }
-                        )
-                    }
-                }
-                if (account != null) Text("Deleting archives the account, moves its ordinary transactions to the Recycle Bin, and keeps settlement history.", color = L.muted, fontSize = 12.sp)
-            }
-        },
-        confirmButton = {
-            TextButton({
-                val v = openingText.toDoubleOrNull() ?: 0.0
-                if (name.isNotBlank()) {
-                    val savedType = if (type == "CUSTOM") customAccountType(customType) else type
-                    onSave(Account(account?.id ?: 0, name.trim(), savedType, if (type == "CARD") -abs(v) else v, color, archived, isDefault && !archived))
-                }
-            }) { Text(if (account == null) "Save" else "Save account") }
-        },
-        dismissButton = {
-            Row {
-                if (account != null) TextButton(onDelete) { Text("Delete", color = L.red) }
-                TextButton(onDismiss) { Text("Cancel") }
+                MonoButton("Save balance", {
+                    if (canAdjust && actualTarget != null) onSave(builtAccount(), round2(actualTarget))
+                }, Modifier.fillMaxWidth(), filled = false, enabled = canAdjust)
             }
         }
-    )
+
+        SheetSection("Behaviour", "Defaults and how the card appears.") {
+            SwitchRow("Use as default account", isDefault) { isDefault = it }
+            SwitchRow("Archive (hide from pickers)", archived) { archived = it }
+            Cap("Card colour", color = L.text)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                CARD_COLORS.forEachIndexed { i, c ->
+                    Box(
+                        Modifier.size(32.dp).background(c, CircleShape)
+                            .border(if (i == color) 2.dp else 1.dp, if (i == color) L.text else L.border, CircleShape)
+                            .tactile { color = i }
+                    )
+                }
+            }
+        }
+        MonoButton("Save account", {
+            if (name.isNotBlank()) {
+                val target = if (canAdjust && actualTarget != null) round2(actualTarget) else null
+                onSave(builtAccount(), target)
+            }
+        }, Modifier.fillMaxWidth())
+    }
 }
 
 /** Wallet cards for your accounts, a Splits view for people, and trips with their own debts. */

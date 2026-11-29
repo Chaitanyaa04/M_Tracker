@@ -321,49 +321,49 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
         val tripCount = tripDebts.count { it.fromPersonId == deletePersonId || it.toPersonId == deletePersonId }
         val groupCount = groupDebts.count { it.fromPersonId == deletePersonId || it.toPersonId == deletePersonId }
         val debtCount = tripCount + groupCount
-        AlertDialog(
-            onDismissRequest = { deletePersonId = 0L }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap("Remove ${target?.name ?: "person"}?", color = L.text) },
-            text = {
-                Text("Their entries stay in your ledger but lose the person label. " +
-                    (if (debtCount > 0) "This also erases $debtCount event/group debt(s), including ones between other people. This cannot be undone."
-                    else "This cannot be undone."),
-                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
-            },
-            confirmButton = {
-                TextButton({
+        AppSheet(onDismiss = { deletePersonId = 0L }, heightFraction = 0.52f) {
+            SheetHeader("Remove ${target?.name ?: "person"}?", "Check what this affects", { deletePersonId = 0L })
+            SheetSection("What happens", "Some linked debts may be erased.") {
+                Text(
+                    "Their entries stay in your ledger but lose the person label. " +
+                        (if (debtCount > 0) "This also erases $debtCount event/group debt(s), including ones between other people. This cannot be undone."
+                        else "This cannot be undone."),
+                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { deletePersonId = 0L }, Modifier.weight(1f), filled = false)
+                MonoButton("Remove", {
                     vm.deletePerson(deletePersonId)
                     deletePersonId = 0L
                     openId = 0L
-                }) { Text("Remove", color = L.red) }
-            },
-            dismissButton = { TextButton({ deletePersonId = 0L }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f), danger = true)
+            }
+        }
     }
 
-    if (rare) AlertDialog(
-        onDismissRequest = { rare = false }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = {
-            CapInfo("Rare actions", "Occasion groups stay out of the daily flow. Removing a group keeps its ledger entries.", color = L.text)
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                groups.forEach { g ->
-                    val names = groupMembers.filter { it.groupId == g.id }
-                        .mapNotNull { m -> people.firstOrNull { it.id == m.personId }?.name }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
-                            Text(names.joinToString(", ").ifBlank { "No people" }, color = L.muted, fontSize = 12.sp, maxLines = 1)
-                        }
-                        TextButton({ vm.deleteGroup(g.id) }) { Text("Remove", color = L.red, fontSize = 12.sp) }
+    if (rare) AppSheet(onDismiss = { rare = false }, heightFraction = 0.62f) {
+        SheetHeader("Rare actions", "Occasion groups stay out of the daily flow", { rare = false })
+        SheetSection("Occasion groups", "Removing a group keeps its ledger entries.") {
+            if (groups.isEmpty()) Text("No groups yet.", color = L.muted, fontSize = 13.sp)
+            groups.forEach { g ->
+                val names = groupMembers.filter { it.groupId == g.id }
+                    .mapNotNull { m -> people.firstOrNull { it.id == m.personId }?.name }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(g.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                        Text(names.joinToString(", ").ifBlank { "No people" }, color = L.muted, fontSize = 12.sp, maxLines = 1)
                     }
+                    TextButton({ vm.deleteGroup(g.id) }) { Text("Remove", color = L.red, fontSize = 12.sp) }
                 }
+                Hairline()
             }
-        },
-        confirmButton = { TextButton({ rare = false; groupError = ""; groupEditor = true }) { Text("New group") } },
-        dismissButton = { TextButton({ rare = false }) { Text("Close") } }
-    )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Close", { rare = false }, Modifier.weight(1f), filled = false)
+            MonoButton("New group", { rare = false; groupError = ""; groupEditor = true }, Modifier.weight(1f))
+        }
+    }
 
     if (groupEditor) GroupDialog(
         people = people, accounts = accs, error = groupError,
@@ -380,38 +380,34 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     if (openGroup != null) {
         val debts = groupDebts.filter { it.groupId == openGroup.id }.sortedBy { it.settled }
         val settleAccId = accs.firstOrNull { it.isDefault }?.id ?: accs.firstOrNull()?.id ?: 0L
-        AlertDialog(
-            onDismissRequest = { openGroupId = 0 }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = {
-                CapInfo(openGroup.name, "Everyone’s share is shown here. Only debts involving you appear on person pages.", color = L.text)
-            },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (openGroup.note.isNotBlank()) Text(openGroup.note, color = L.muted, fontSize = 12.sp)
-                    if (groupSettleError.isNotBlank()) Text(groupSettleError, color = L.red, fontSize = 12.sp)
-                    if (debts.isEmpty()) Text("No debts recorded.", color = L.muted, fontSize = 13.sp)
-                    debts.forEach { d ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("${who(d.fromPersonId)}  →  ${who(d.toPersonId)}", color = L.text, fontSize = 15.sp, maxLines = 1)
-                                Text(if (d.settled) "settled" else "open", color = if (d.settled) L.muted else L.accent, fontSize = 12.sp)
-                            }
-                            Num(m(inr(d.amount)), size = 13.sp, color = if (d.settled) L.muted else L.text)
-                            if (!d.settled && (d.fromPersonId == 0L || d.toPersonId == 0L)) {
-                                TextButton(onClick = {
-                                    vm.settleGroupDebt(d, settleAccId, done = {}, fail = { groupSettleError = it })
-                                }, enabled = settleAccId != 0L) { Text("Settle", fontSize = 12.sp) }
-                            }
+        AppSheet(onDismiss = { openGroupId = 0 }) {
+            SheetHeader(openGroup.name, "Everyone’s share stays visible here", { openGroupId = 0 })
+            SheetSection("Debts", "Only debts involving you appear on person pages.") {
+                if (openGroup.note.isNotBlank()) Text(openGroup.note, color = L.muted, fontSize = 12.sp)
+                if (groupSettleError.isNotBlank()) Text(groupSettleError, color = L.red, fontSize = 12.sp)
+                if (debts.isEmpty()) Text("No debts recorded.", color = L.muted, fontSize = 13.sp)
+                debts.forEach { d ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("${who(d.fromPersonId)}  →  ${who(d.toPersonId)}", color = L.text, fontSize = 15.sp, maxLines = 1)
+                            Text(if (d.settled) "settled" else "open", color = if (d.settled) L.muted else L.accent, fontSize = 12.sp)
                         }
-                        Hairline()
+                        Num(m(inr(d.amount)), size = 13.sp, color = if (d.settled) L.muted else L.text)
+                        if (!d.settled && (d.fromPersonId == 0L || d.toPersonId == 0L)) {
+                            TextButton(onClick = {
+                                vm.settleGroupDebt(d, settleAccId, done = {}, fail = { groupSettleError = it })
+                            }, enabled = settleAccId != 0L) { Text("Settle", fontSize = 12.sp) }
+                        }
                     }
+                    Hairline()
                 }
-            },
-            confirmButton = {
-                TextButton({ vm.deleteGroup(openGroup.id); openGroupId = 0 }) { Text("Remove group", color = L.red) }
-            },
-            dismissButton = { TextButton({ openGroupId = 0 }) { Text("Close") } }
-        )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Close", { openGroupId = 0 }, Modifier.weight(1f), filled = false)
+                MonoButton("Remove group", { vm.deleteGroup(openGroup.id); openGroupId = 0 },
+                    Modifier.weight(1f), danger = true)
+            }
+        }
     }
 
     dialog?.let { kind ->
@@ -426,33 +422,31 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
             "RECEIVE" -> "$name repaid you"
             else -> "Borrow from $name"
         }
-        AlertDialog(
-            onDismissRequest = { dialog = null }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap(title, color = L.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Field("Amount (INR)", amt, { amt = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, kb = KeyboardType.Decimal)
-                    Picker("Account", accList.firstOrNull { it.second == acc }?.first ?: "Select", accList, { acc = it })
-                    Field("Note (optional)", note, { note = it })
-                    Text(
-                        when (kind) {
-                            "GIVE" -> "Money leaves the account. $name owes you more."
-                            "RECEIVE" -> "Money comes in. $name owes you less."
-                            else -> "You owe $name more. Pick an account only if they handed you cash."
-                        }, color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton({
-                    val v = amt.toDoubleOrNull() ?: 0.0
-                    if (v > 0 && person != null && (kind == "THEY_PAID" || acc != 0L)) {
-                        vm.settle(person.id, kind, round2(v), acc, note.trim()); dialog = null
+        val amount = amt.toDoubleOrNull() ?: 0.0
+        val canSave = amount > 0 && person != null && (kind == "THEY_PAID" || acc != 0L)
+        AppSheet(onDismiss = { dialog = null }, heightFraction = 0.60f) {
+            SheetHeader(title, "One settlement, recorded in your ledger", { dialog = null })
+            SheetSection("Settlement", "Use the balance shown on the person card when it makes sense.") {
+                Field("Amount (INR)", amt, { amt = cleanAmount(it).take(10) }, kb = KeyboardType.Decimal)
+                Picker("Account", accList.firstOrNull { it.second == acc }?.first ?: "Select", accList, { acc = it })
+                Field("Note (optional)", note, { note = it })
+                Text(
+                    when (kind) {
+                        "GIVE" -> "Money leaves the account. $name owes you more."
+                        "RECEIVE" -> "Money comes in. $name owes you less."
+                        else -> "You owe $name more. Pick an account only if they handed you cash."
+                    }, color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { dialog = null }, Modifier.weight(1f), filled = false)
+                MonoButton("Save", {
+                    if (canSave && person != null) {
+                        vm.settle(person.id, kind, round2(amount), acc, note.trim()); dialog = null
                     }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton({ dialog = null }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f), enabled = canSave)
+            }
+        }
     }
 }
 
@@ -471,41 +465,40 @@ fun PersonDialog(person: Person?, canRemove: Boolean, onDismiss: () -> Unit, onS
             if (saved != null) { photo = saved; photoError = "" } else photoError = "Couldn’t use that image."
         }
     }
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap(if (person == null) "New person" else "Edit person", color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(name.ifBlank { "?" }, photo, 52)
-                    Spacer(Modifier.width(14.dp))
-                    Column {
-                        MonoButton(if (photo.isBlank()) "Add photo" else "Change photo", { pick.launch("image/*") }, filled = false)
-                        if (photo.isNotBlank()) TextButton({ photo = "" }) { Text("Clear", color = L.muted, fontSize = 12.sp) }
-                    }
+    AppSheet(onDismiss = onDismiss) {
+        SheetHeader(
+            if (person == null) "New person" else "Edit person",
+            "Keep names and dues easy to recognise", onDismiss,
+            onDelete = if (person != null && canRemove) onDelete else null
+        )
+        if (name.isBlank()) Text("Add a name to save this person.", color = L.red, fontSize = 12.sp)
+
+        SheetSection("Photo", "Optional. Stored with this app, not uploaded.") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(name.ifBlank { "?" }, photo, 52)
+                Spacer(Modifier.width(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    MonoButton(if (photo.isBlank()) "Add photo" else "Change photo", { pick.launch("image/*") }, filled = false)
+                    if (photo.isNotBlank()) TextButton({ photo = "" }) { Text("Clear", color = L.muted, fontSize = 12.sp) }
                 }
-                if (photoError.isNotBlank()) Text(photoError, color = L.red, fontSize = 12.sp)
-                Field("Name", name, { name = it.take(100) })
-                Cap("Relation", color = L.text)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Family", "Friend", "Colleague", "Other").forEach { r -> Chip(r, relation == r) { relation = if (relation == r) "" else r } }
-                }
-                Field("Phone (optional)", phone, { phone = it.filter { c -> c.isDigit() || c == '+' || c == ' ' }.take(16) }, kb = KeyboardType.Phone)
-                Field("Note (optional)", note, { note = it })
             }
-        },
-        confirmButton = {
-            TextButton({ if (name.isNotBlank()) onSave(Person(person?.id ?: 0, name.trim(), relation, phone.trim(), note.trim(), photo)) }) {
-                Text("Save")
-            }
-        },
-        dismissButton = {
-            Row {
-                if (person != null && canRemove) TextButton(onDelete) { Text("Remove", color = L.red) }
-                TextButton(onDismiss) { Text("Cancel") }
-            }
+            if (photoError.isNotBlank()) Text(photoError, color = L.red, fontSize = 12.sp)
         }
-    )
+
+        SheetSection("Identity", "How this person reads across Arthak.") {
+            Field("Name", name, { name = it.take(100) })
+            Cap("Relation", color = L.text)
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Family", "Friend", "Colleague", "Other").forEach { r -> Chip(r, relation == r) { relation = if (relation == r) "" else r } }
+            }
+            Field("Phone (optional)", phone, { phone = it.filter { c -> c.isDigit() || c == '+' || c == ' ' }.take(16) }, kb = KeyboardType.Phone)
+            Field("Note (optional)", note, { note = it })
+        }
+
+        MonoButton("Save person", {
+            if (name.isNotBlank()) onSave(Person(person?.id ?: 0, name.trim(), relation, phone.trim(), note.trim(), photo))
+        }, Modifier.fillMaxWidth(), enabled = name.isNotBlank())
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -561,64 +554,63 @@ private fun GroupDialog(
         ) { DatePicker(st) }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap("Occasion split", color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
-                Field("Occasion", name, { name = it.take(60) })
-                Field("Total amount", amount, { amount = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, kb = KeyboardType.Decimal)
-                CapInfo("Who was there", "You are always included.", color = L.text)
-                if (people.isEmpty()) Text("Add people first.", color = L.muted, fontSize = 13.sp)
-                else {
-                    val rows = people.chunked(4)
-                    rows.forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { p ->
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(L.surface)
-                                        .border(1.dp, if (p.id in selected) L.accent else L.border, RoundedCornerShape(16.dp))
-                                        .clickable { toggle(p.id) }.padding(8.dp, 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Avatar(p.name, p.photoUri, 38, selected = p.id in selected)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(p.name, color = L.text, fontSize = 12.sp, maxLines = 1)
-                                }
+    AppSheet(onDismiss = onDismiss) {
+        SheetHeader("Occasion split", "One shared bill, clearly divided", onDismiss)
+        if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
+        SheetSection("Basics", "Name the occasion and its total.") {
+            Field("Occasion", name, { name = it.take(60) })
+            Field("Total amount", amount, { amount = cleanAmount(it).take(10) }, kb = KeyboardType.Decimal)
+            Column(Modifier.clickable { showDate = true }) {
+                Cap("Date")
+                Text(dayLabel(date), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                Hairline()
+            }
+            Field("Note (optional)", note, { note = it.take(120) })
+        }
+        SheetSection("Who was there", "You are always included.") {
+            if (people.isEmpty()) Text("Add people first.", color = L.muted, fontSize = 13.sp)
+            else {
+                val rows = people.chunked(4)
+                rows.forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { p ->
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(L.surface)
+                                    .border(1.dp, if (p.id in selected) L.accent else L.border, RoundedCornerShape(16.dp))
+                                    .tactile { toggle(p.id) }.padding(8.dp, 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Avatar(p.name, p.photoUri, 38, selected = p.id in selected)
+                                Spacer(Modifier.height(6.dp))
+                                Text(p.name, color = L.text, fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
                 }
-                CapInfo("Split", "Enter parts, not percentages.", color = L.text)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Equal", mode == "EQUAL") { mode = "EQUAL" }
-                    Chip("Custom", mode == "CUSTOM") { mode = "CUSTOM" }
-                }
-                if (mode == "CUSTOM") {
-                    participants.forEach { id ->
-                        val label = if (id == 0L) "You" else people.firstOrNull { it.id == id }?.name ?: "Person"
-                        Field(label, weights[id] ?: "1", { weights = weights + (id to it.filter { c -> c.isDigit() || c == '.' }.take(6)) },
-                            modifier = Modifier.fillMaxWidth(), kb = KeyboardType.Decimal)
-                    }
-                }
-                Picker("Paid by", payerOptions.firstOrNull { it.second == paidBy }?.first ?: "You", payerOptions, { paidBy = it })
-                Picker("Account", accounts.firstOrNull { it.id == acc }?.name ?: "Select", accounts.map { it.name to it.id }, { acc = it })
-                Column(Modifier.clickable { showDate = true }) {
-                    Cap("Date")
-                    Text(dayLabel(date), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
-                    Hairline()
-                }
-                Field("Note (optional)", note, { note = it.take(120) })
             }
-        },
-        confirmButton = {
-            TextButton(onClick = {
+        }
+        SheetSection("Split", "Enter parts, not percentages.") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Equal", mode == "EQUAL") { mode = "EQUAL" }
+                Chip("Custom", mode == "CUSTOM") { mode = "CUSTOM" }
+            }
+            if (mode == "CUSTOM") {
+                participants.forEach { id ->
+                    val label = if (id == 0L) "You" else people.firstOrNull { it.id == id }?.name ?: "Person"
+                    Field(label, weights[id] ?: "1", { weights = weights + (id to cleanAmount(it).take(6)) },
+                        modifier = Modifier.fillMaxWidth(), kb = KeyboardType.Decimal)
+                }
+            }
+            Picker("Paid by", payerOptions.firstOrNull { it.second == paidBy }?.first ?: "You", payerOptions, { paidBy = it })
+            Picker("Account", accounts.firstOrNull { it.id == acc }?.name ?: "Select", accounts.map { it.name to it.id }, { acc = it })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Split", {
                 if (ready) onSave(GroupDraft(name.trim(), note.trim(), selected.toList(), total, mode, weightValues, paidBy, acc, date))
-            }, enabled = ready) { Text("Split") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+            }, Modifier.weight(1f), enabled = ready)
+        }
+    }
 }
 
 /** Opens a pre-written message: SMS to their number if saved, otherwise the share sheet (WhatsApp etc.). */

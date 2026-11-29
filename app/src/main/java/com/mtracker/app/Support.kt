@@ -399,6 +399,15 @@ object Perms {
     fun notifications(c: Context): Boolean =
         notificationPermission(c) && NotificationManagerCompat.from(c).areNotificationsEnabled()
 
+    fun notificationSettings(c: Context): Intent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)
+
+    /** Whether this install may use PackageInstaller without first granting unknown-app sources. */
+    fun canInstallApps(c: Context): Boolean = c.packageManager.canRequestPackageInstalls()
+
+    fun installSettings(c: Context): Intent =
+        Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + c.packageName))
+
     fun label(c: Context, pkg: String): String = try {
         val pm = c.packageManager
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()

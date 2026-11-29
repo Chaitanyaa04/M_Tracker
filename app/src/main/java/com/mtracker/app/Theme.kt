@@ -19,6 +19,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -203,15 +205,20 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-fun MonoButton(t: String, onClick: () -> Unit, modifier: Modifier = Modifier, filled: Boolean = true) {
+fun MonoButton(
+    t: String, onClick: () -> Unit, modifier: Modifier = Modifier, filled: Boolean = true,
+    enabled: Boolean = true, danger: Boolean = false
+) {
     val shape = RoundedCornerShape(14.dp)
+    val base = if (danger) L.red else L.accent
     Box(
-        modifier.tactile(onClick).clip(shape)
-            .then(if (filled) Modifier.background(L.accent) else Modifier.border(1.dp, L.border, shape).background(L.surface))
+        modifier.tactile(if (enabled) onClick else ({})).clip(shape)
+            .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
+            .then(if (filled) Modifier.background(base) else Modifier.border(1.dp, if (danger) L.red else L.border, shape).background(L.surface))
             .padding(horizontal = 18.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(t.uppercase(), color = if (filled) L.onAccent else L.text,
+        Text(t.uppercase(), color = if (filled) L.onAccent else if (danger) L.red else L.text,
             style = TextStyle(fontSize = 12.sp, letterSpacing = 1.sp, fontWeight = FontWeight.Medium))
     }
 }
@@ -228,6 +235,61 @@ fun Chip(t: String, selected: Boolean, onClick: () -> Unit) {
     }
 }
 
+/** Shared bottom-sheet shell: same drag handle, depth and scroll behaviour as the + entry sheet. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AppSheet(
+    onDismiss: () -> Unit, heightFraction: Float = 0.78f,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
+    ) {
+        Column(
+            Modifier.fillMaxHeight(heightFraction).verticalScroll(rememberScrollState()).imePadding()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            content = content
+        )
+    }
+}
+
+@Composable
+fun SheetHeader(title: String, subtitle: String? = null, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = L.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            if (subtitle != null) Cap(subtitle, color = L.muted)
+        }
+        if (onDelete != null) IconButton(onClick = onDelete) {
+            Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = L.red)
+        }
+        Box(
+            Modifier.size(36.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
+                .clickable(onClick = onDismiss), contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.Close, "Close", tint = L.text, modifier = Modifier.size(18.dp)) }
+    }
+}
+
+/** A grouped surface inside a sheet so related controls read as one block, like the + sheet. */
+@Composable
+fun SheetSection(label: String, info: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(L.raised)
+            .border(1.dp, L.border, shape).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = {
+            CapInfo(label, info, color = L.text)
+            content()
+        }
+    )
+}
+
 /** One compact segmented control, shared by Budgets and Ledger so selections look and feel the same. */
 @Composable
 fun SegmentedChoice(
@@ -239,9 +301,10 @@ fun SegmentedChoice(
         labels.forEachIndexed { i, label ->
             val active = i == selected
             Box(
-                Modifier.clip(shape).background(if (active) L.accent else Color.Transparent)
+                Modifier.weight(1f).clip(shape).background(if (active) L.accent else Color.Transparent)
                     .tactile { onSelect(i) }
-                    .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp)
+                    .padding(horizontal = if (compact) 8.dp else 12.dp, vertical = if (compact) 4.dp else 6.dp),
+                contentAlignment = Alignment.Center
             ) {
                 Text(
                     label, color = if (active) L.onAccent else L.muted,

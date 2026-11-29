@@ -457,38 +457,40 @@ fun NewHeadDialog(defaultKind: String, onCreate: (String, String, String) -> Uni
     var icon by remember { mutableStateOf("") }
     val key = icon.ifEmpty { guessIconKey(name) }
     val shape = RoundedCornerShape(12.dp)
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-        title = { Cap("New head", color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    HeadTile(name.ifBlank { "Preview" }, 52.dp, stored = key)
-                    Spacer(Modifier.width(14.dp))
-                    Field("Name", name, { name = it }, Modifier.weight(1f))
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Expense", kind == "EXPENSE") { kind = "EXPENSE" }
-                    Chip("Income", kind == "INCOME") { kind = "INCOME" }
-                }
-                Cap("Icon", color = L.text)
-                Column(Modifier.horizontalScroll(rememberScrollState())) {
-                    HEAD_ICON_KEYS.chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { (k, v) ->
-                                Box(
-                                    Modifier.size(44.dp).clip(shape)
-                                        .border(if (k == key) 2.dp else 1.dp, if (k == key) L.text else L.border, shape)
-                                        .clickable { icon = k },
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(v, null, tint = L.text, modifier = Modifier.size(22.dp)) }
-                            }
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.62f) {
+        SheetHeader("New head", "A small label for a kind of spending", onDismiss)
+        if (name.isBlank()) Text("Add a name to create this head.", color = L.red, fontSize = 12.sp)
+        SheetSection("Identity", "Name and direction.") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HeadTile(name.ifBlank { "Preview" }, 52.dp, stored = key)
+                Spacer(Modifier.width(14.dp))
+                Field("Name", name, { name = it }, Modifier.weight(1f))
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Expense", kind == "EXPENSE") { kind = "EXPENSE" }
+                Chip("Income", kind == "INCOME") { kind = "INCOME" }
+            }
+        }
+        SheetSection("Icon", "The icon follows the name until you pick one.") {
+            Column(Modifier.horizontalScroll(rememberScrollState())) {
+                HEAD_ICON_KEYS.chunked(6).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (k, v) ->
+                            Box(
+                                Modifier.size(44.dp).clip(shape)
+                                    .border(if (k == key) 2.dp else 1.dp, if (k == key) L.text else L.border, shape)
+                                    .tactile { icon = k },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(v, null, tint = L.text, modifier = Modifier.size(22.dp)) }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton({ if (name.isNotBlank()) onCreate(name.trim(), kind, key) }) { Text("Add") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Add head", { if (name.isNotBlank()) onCreate(name.trim(), kind, key) },
+                Modifier.weight(1f), enabled = name.isNotBlank())
+        }
+    }
 }

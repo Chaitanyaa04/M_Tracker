@@ -71,34 +71,27 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     edit?.let { key ->
         var v by remember(key) { mutableStateOf(caps[key]?.let { fmtAmt(it) } ?: "") }
         var trackDaily by remember(key) { mutableStateOf(!monthlyOnly.contains(key)) }
-        AlertDialog(
-            onDismissRequest = { edit = null }, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-            title = { Cap("Monthly cap · $key", color = L.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Field("Amount (INR)", v, { v = it }, kb = KeyboardType.Decimal)
-                    CapInfo("Daily tracking", "Off means no daily limit or warning for this head.", color = L.text)
-                    SwitchRow("Track daily", trackDaily) { trackDaily = it }
-                }
-            },
-            confirmButton = {
-                TextButton({
+        AppSheet(onDismiss = { edit = null }, heightFraction = 0.54f) {
+            SheetHeader("Monthly cap · $key", "One head, one monthly limit", { edit = null })
+            SheetSection("Limit", "Set to zero or clear to remove it.") {
+                Field("Amount (INR)", v, { v = cleanAmount(it) }, kb = KeyboardType.Decimal)
+            }
+            SheetSection("Daily tracking", "Opt out when this head is not a daily habit.") {
+                SwitchInfoRow("Track daily", "Off means no daily limit or warning for this head.", trackDaily) { trackDaily = it }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Clear", {
+                    vm.setBudget(key, 0.0)
+                    vm.prefs.setMonthlyOnlyHead(key, false)
+                    edit = null
+                }, Modifier.weight(1f), filled = false)
+                MonoButton("Save", {
                     vm.prefs.setMonthlyOnlyHead(key, !trackDaily)
                     vm.setBudget(key, v.toDoubleOrNull() ?: 0.0)
                     edit = null
-                }) { Text("Save") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton({
-                        vm.setBudget(key, 0.0)
-                        vm.prefs.setMonthlyOnlyHead(key, false)
-                        edit = null
-                    }) { Text("Clear") }
-                    TextButton({ edit = null }) { Text("Cancel") }
-                }
+                }, Modifier.weight(1f))
             }
-        )
+        }
     }
 }
 
@@ -259,7 +252,8 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val byHead = todays.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
     val byHeadMonth = inMonth.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
     val beforeByHead = beforeToday.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
-    val total = todays.sumOf { it.myAmount }
+    // Monthly-only heads are shown separately below; they must not count toward the daily limit above.
+    val total = todays.filterNot { monthlyOnly.contains(it.category) }.sumOf { it.myAmount }
     val caps = budgets.filter { it.name.startsWith(DAY_PREFIX) }
         .associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
         .filterKeys { it != OVERALL }
@@ -351,33 +345,26 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     edit?.let { key ->
         var v by remember(key) { mutableStateOf(caps[key]?.let { fmtAmt(it) } ?: "") }
         var trackDaily by remember(key) { mutableStateOf(!monthlyOnly.contains(key)) }
-        AlertDialog(
-            onDismissRequest = { edit = null }, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-            title = { Cap("Cap · $key", color = L.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Field("Amount per day (INR)", v, { v = it }, kb = KeyboardType.Decimal)
-                    CapInfo("Daily tracking", "Off uses only your monthly cap; no daily warning for this head.", color = L.text)
-                    SwitchRow("Track daily", trackDaily) { trackDaily = it }
-                }
-            },
-            confirmButton = {
-                TextButton({
+        AppSheet(onDismiss = { edit = null }, heightFraction = 0.54f) {
+            SheetHeader("Daily cap · $key", "A steady ceiling for this head", { edit = null })
+            SheetSection("Limit", "Set to zero or clear to remove it.") {
+                Field("Amount per day (INR)", v, { v = cleanAmount(it) }, kb = KeyboardType.Decimal)
+            }
+            SheetSection("Daily tracking", "Opt out when this head is not a daily habit.") {
+                SwitchInfoRow("Track daily", "Off uses only your monthly cap; no daily warning for this head.", trackDaily) { trackDaily = it }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Clear", {
+                    vm.setBudget(DAY_PREFIX + key, 0.0)
+                    vm.prefs.setMonthlyOnlyHead(key, false)
+                    edit = null
+                }, Modifier.weight(1f), filled = false)
+                MonoButton("Save", {
                     vm.prefs.setMonthlyOnlyHead(key, !trackDaily)
                     vm.setBudget(DAY_PREFIX + key, if (trackDaily) v.toDoubleOrNull() ?: 0.0 else 0.0)
                     edit = null
-                }) { Text("Save") }
-            },
-            dismissButton = {
-                Row {
-                    TextButton({
-                        vm.setBudget(DAY_PREFIX + key, 0.0)
-                        vm.prefs.setMonthlyOnlyHead(key, false)
-                        edit = null
-                    }) { Text("Clear") }
-                    TextButton({ edit = null }) { Text("Cancel") }
-                }
+                }, Modifier.weight(1f))
             }
-        )
+        }
     }
 }

@@ -74,6 +74,7 @@ fun LedgerScreen(
     val people by vm.peopleNames.collectAsState()
     val trips by vm.trips.collectAsState()
     val showDaily by vm.prefs.showDailyCard.collectAsState()
+    val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
     val paren by vm.prefs.parenNegatives.collectAsState()
     val names = remember(accs) { accs.associate { it.id to it.name } }
     val tripNames = remember(trips) { trips.associate { it.id to it.name } }
@@ -119,10 +120,11 @@ fun LedgerScreen(
     val daysInMonth = now.lengthOfMonth()
     val daysLeft = daysInMonth - now.dayOfMonth + 1
     val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= monthStart() }
-    val spentToday = counted.filter { it.date == todayStart }.sumOf { it.myAmount }
+    // Opted-out heads do not contribute a daily cap, so their spend must not reduce it either.
+    val spentToday = counted.filter { it.date == todayStart && !monthlyOnly.contains(it.category) }.sumOf { it.myAmount }
     val beforeByHead = counted.filter { it.date < todayStart }
         .groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
-    val capHeads = (monthlyCaps.keys + dailyCaps.keys).distinct()
+    val capHeads = (monthlyCaps.keys + dailyCaps.keys).distinct().filterNot(monthlyOnly::contains)
     fun safeFor(key: String): Double? = dailyCaps[key] ?: monthlyCaps[key]?.let { cap ->
         if (adjusted) BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
         else BudgetMath.even(cap, daysInMonth)

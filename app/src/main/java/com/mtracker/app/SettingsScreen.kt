@@ -320,7 +320,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                 UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
                 if (!Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
                 else if (!notifOk) MonoButton("Open notification settings", {
-                    ctx.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                    ctx.openSafely(Perms.notificationSettings(ctx))
                 }, filled = false)
                 StatusPill(DetectStatus("Payment prompts", remindersOn && usageOk && notifOk), null)
                 CapInfo("Quiet period", "After one prompt, that app stays quiet for this long. Wrong calls make it less eager.", color = L.text)
@@ -553,61 +553,62 @@ private fun CategoriesPage(vm: MainViewModel, onMsg: (String) -> Unit, onBack: (
         )
     }
     deleting?.let { c ->
-        AlertDialog(
-            onDismissRequest = { deleting = null }, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-            title = { Cap("Delete “${c.name}”?", color = L.text) },
-            text = { Text("Past transactions stay unchanged. Its icon, order and hidden state will be removed.", color = L.muted, fontSize = 13.sp) },
-            confirmButton = {
-                TextButton({
-                    vm.deleteCategory(c.name, c.kind)
-                    deleting = null
-                }) { Text("Delete") }
-            },
-            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } }
-        )
+        AppSheet(onDismiss = { deleting = null }, heightFraction = 0.48f) {
+            SheetHeader("Delete “${c.name}”?", "Past entries stay untouched", { deleting = null })
+            SheetSection("What happens", "Only this head's setup is removed.") {
+                Text("Past transactions stay unchanged. Its icon, order and hidden state will be removed.",
+                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { deleting = null }, Modifier.weight(1f), filled = false)
+                MonoButton("Delete", { vm.deleteCategory(c.name, c.kind); deleting = null }, Modifier.weight(1f), danger = true)
+            }
+        }
     }
 }
 
 @Composable
 private fun RenameHeadDialog(initial: String, onSave: (String) -> Unit, onDismiss: () -> Unit) {
     var name by remember(initial) { mutableStateOf(initial) }
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-        title = { Cap("Rename head", color = L.text) },
-        text = { Field("Name", name, { name = it }) },
-        confirmButton = { TextButton({ if (name.isNotBlank()) onSave(name.trim()) }) { Text("Save") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.44f) {
+        SheetHeader("Rename head", "Existing entries keep their history", onDismiss)
+        SheetSection("Name", "Keep it short and recognisable.") {
+            Field("Name", name, { name = it })
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Save", { if (name.isNotBlank()) onSave(name.trim()) }, Modifier.weight(1f), enabled = name.isNotBlank())
+        }
+    }
 }
 
 @Composable
 private fun HeadIconDialog(c: Category, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var icon by remember(c.name, c.icon) { mutableStateOf(c.icon.ifEmpty { guessIconKey(c.name) }) }
     val shape = RoundedCornerShape(12.dp)
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-        title = { Cap("Icon · " + c.name, color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Column(Modifier.horizontalScroll(rememberScrollState())) {
-                    HEAD_ICON_KEYS.chunked(6).forEach { row ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { (k, vector) ->
-                                Box(
-                                    Modifier.size(44.dp).clip(shape)
-                                        .border(if (k == icon) 2.dp else 1.dp, if (k == icon) L.text else L.border, shape)
-                                        .clickable { icon = k },
-                                    contentAlignment = Alignment.Center
-                                ) { Icon(vector, null, tint = L.text, modifier = Modifier.size(22.dp)) }
-                            }
+    AppSheet(onDismiss = onDismiss, heightFraction = 0.62f) {
+        SheetHeader("Icon · ${c.name}", "Pick a mark that is easy to spot", onDismiss)
+        SheetSection("Icons", "The current choice is outlined.") {
+            Column(Modifier.horizontalScroll(rememberScrollState())) {
+                HEAD_ICON_KEYS.chunked(6).forEach { row ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { (k, vector) ->
+                            Box(
+                                Modifier.size(44.dp).clip(shape)
+                                    .border(if (k == icon) 2.dp else 1.dp, if (k == icon) L.text else L.border, shape)
+                                    .tactile { icon = k },
+                                contentAlignment = Alignment.Center
+                            ) { Icon(vector, null, tint = L.text, modifier = Modifier.size(22.dp)) }
                         }
                     }
                 }
             }
-        },
-        confirmButton = { TextButton({ onPick(icon) }) { Text("Save") } },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Save", { onPick(icon) }, Modifier.weight(1f))
+        }
+    }
 }
 
 @Composable
@@ -752,37 +753,30 @@ private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
         var days by remember(r.id) { mutableStateOf("30") }
         val custom = days.toLongOrNull()?.takeIf { it in 1..3650 }
         val now = LocalDate.now()
-        AlertDialog(
-            onDismissRequest = { pausing = null }, containerColor = L.surface,
-            shape = RoundedCornerShape(18.dp),
-            title = { Text("Pause ${r.merchant.ifBlank { r.category }}", color = L.text, fontSize = 17.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Skipped dates never become ledger entries.", color = L.muted, fontSize = 13.sp)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton({ vm.pauseRecurring(r.id, RecurringMath.restOfMonth(now)) { pausing = null } }) {
-                            Text("Rest of month")
-                        }
-                        TextButton({ vm.pauseRecurring(r.id, RecurringMath.monthsFrom(now, 1)) { pausing = null } }) {
-                            Text("One month")
-                        }
-                    }
-                    Field("Or pause for days", days, { days = it.filter { c -> c.isDigit() }.take(4) },
-                        kb = KeyboardType.Number)
-                    Text(
-                        custom?.let { "Resumes ${dayLabel(dayMillis(now.plusDays(it)))}" }
-                            ?: "Enter 1–3650 days.",
-                        color = L.muted, fontSize = 12.sp
-                    )
+        AppSheet(onDismiss = { pausing = null }, heightFraction = 0.56f) {
+            SheetHeader("Pause ${r.merchant.ifBlank { r.category }}", "Skipped dates never become entries", { pausing = null })
+            SheetSection("Quick pause", "Pick a ready-made pause or set your own.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MonoButton("Rest of month", { vm.pauseRecurring(r.id, RecurringMath.restOfMonth(now)) { pausing = null } },
+                        Modifier.weight(1f), filled = false)
+                    MonoButton("One month", { vm.pauseRecurring(r.id, RecurringMath.monthsFrom(now, 1)) { pausing = null } },
+                        Modifier.weight(1f), filled = false)
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = custom != null, onClick = {
+                Field("Or pause for days", days, { days = it.filter { c -> c.isDigit() }.take(4) },
+                    kb = KeyboardType.Number)
+                Text(
+                    custom?.let { "Resumes ${dayLabel(dayMillis(now.plusDays(it)))}" }
+                        ?: "Enter 1–3650 days.",
+                    color = L.muted, fontSize = 12.sp
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { pausing = null }, Modifier.weight(1f), filled = false)
+                MonoButton("Pause", {
                     if (custom != null) vm.pauseRecurring(r.id, dayMillis(now.plusDays(custom))) { pausing = null }
-                }) { Text("Pause", color = if (custom != null) L.accent else L.muted) }
-            },
-            dismissButton = { TextButton({ pausing = null }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f), enabled = custom != null)
+            }
+        }
     }
     resuming?.let { r ->
         var choice by remember(r.id) { mutableIntStateOf(0) }
@@ -793,39 +787,34 @@ private fun RecurringPage(vm: MainViewModel, onBack: () -> Unit) {
             1 -> r.nextDue
             else -> customDate?.let { dayMillis(it) }
         }
-        AlertDialog(
-            onDismissRequest = { resuming = null }, containerColor = L.surface,
-            shape = RoundedCornerShape(18.dp),
-            title = { Text("Resume ${r.merchant.ifBlank { r.category }}", color = L.text, fontSize = 17.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Choose when the next repeat should appear.", color = L.muted, fontSize = 13.sp)
-                    listOf(
-                        0 to "Today",
-                        1 to "Original next date (${shortDate(r.nextDue)})",
-                        2 to "Custom date"
-                    ).forEach { (index, label) ->
-                        Row(Modifier.fillMaxWidth().clickable { choice = index },
-                            verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = choice == index, onClick = { choice = index })
-                            Text(label, color = L.text, fontSize = 14.sp)
-                        }
-                    }
-                    if (choice == 2) {
-                        Field("Date (YYYY-MM-DD)", custom,
-                            { custom = it.filter { c -> c.isDigit() || c == '-' }.take(10) },
-                            kb = KeyboardType.Text)
-                        if (customDate == null) Text("Enter a valid date.", color = L.red, fontSize = 12.sp)
+        AppSheet(onDismiss = { resuming = null }, heightFraction = 0.58f) {
+            SheetHeader("Resume ${r.merchant.ifBlank { r.category }}", "Choose the next due date", { resuming = null })
+            SheetSection("Next date", "Only the next prompt moves; the repeat rule stays.") {
+                listOf(
+                    0 to "Today",
+                    1 to "Original next date (${shortDate(r.nextDue)})",
+                    2 to "Custom date"
+                ).forEach { (index, label) ->
+                    Row(Modifier.fillMaxWidth().clickable { choice = index },
+                        verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(selected = choice == index, onClick = { choice = index })
+                        Text(label, color = L.text, fontSize = 14.sp)
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = chosenDue != null, onClick = {
+                if (choice == 2) {
+                    Field("Date (YYYY-MM-DD)", custom,
+                        { custom = it.filter { c -> c.isDigit() || c == '-' }.take(10) },
+                        kb = KeyboardType.Text)
+                    if (customDate == null) Text("Enter a valid date.", color = L.red, fontSize = 12.sp)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { resuming = null }, Modifier.weight(1f), filled = false)
+                MonoButton("Resume", {
                     if (chosenDue != null) vm.resumeRecurring(r.id, chosenDue) { resuming = null }
-                }) { Text("Resume", color = if (chosenDue != null) L.accent else L.muted) }
-            },
-            dismissButton = { TextButton({ resuming = null }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f), enabled = chosenDue != null)
+            }
+        }
     }
 }
 
@@ -913,23 +902,16 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
         var pass1 by remember { mutableStateOf("") }
         var pass2 by remember { mutableStateOf("") }
         var err by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showPassDialog = false }, containerColor = L.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Cap("Backup passphrase", color = L.text)
-                    InfoTip("At least 8 characters. Keep it safe — you need it to restore on another phone.")
-                }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Field("Passphrase", pass1, { pass1 = it; err = "" }, secret = true)
-                    Field("Confirm passphrase", pass2, { pass2 = it; err = "" }, secret = true)
-                    if (err.isNotEmpty()) Text(err, color = L.red, fontSize = 12.sp)
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
+        AppSheet(onDismiss = { showPassDialog = false }, heightFraction = 0.52f) {
+            SheetHeader("Backup passphrase", "At least 8 characters, kept only on this phone", { showPassDialog = false })
+            SheetSection("Passphrase", "You need it to restore on another phone.") {
+                Field("Passphrase", pass1, { pass1 = it; err = "" }, secret = true)
+                Field("Confirm passphrase", pass2, { pass2 = it; err = "" }, secret = true)
+                if (err.isNotEmpty()) Text(err, color = L.red, fontSize = 12.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { showPassDialog = false }, Modifier.weight(1f), filled = false)
+                MonoButton("Save", {
                     when {
                         pass1.trim().length < 8 -> err = "Use at least 8 characters."
                         pass1 != pass2 -> err = "Passphrases do not match."
@@ -940,10 +922,9 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                             showPassDialog = false
                         }
                     }
-                }) { Text("Save") }
-            },
-            dismissButton = { TextButton({ showPassDialog = false }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f))
+            }
+        }
     }
     restoreUri?.let { u ->
         var confirmText by remember { mutableStateOf("") }
@@ -955,32 +936,23 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
                 "${b.heads} heads · ${b.budgets} budgets · ${b.recurring} repeats · ${b.pending} prompts · ${b.dayMarks} day marks\n" +
                 "${b.deleted} in recycle bin · ${b.history} history entries · ${b.groups} occasions · ${b.trips} events"
         } ?: if (previewError.isNotBlank()) "Backup check failed: $previewError" else "Checking backup…"
-        AlertDialog(
-            onDismissRequest = { restoreUri = null }, containerColor = L.surface,
-            title = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Cap("Restore backup?", color = L.text)
-                    InfoTip("This replaces current data. The file is checked first and a private recovery copy is saved on this phone; if that copy fails, restore is cancelled.")
+        AppSheet(onDismiss = { restoreUri = null }) {
+            SheetHeader("Restore backup?", "Checked first, with a private recovery copy", { restoreUri = null })
+            SheetSection("Backup preview", "This replaces current data. The restore is cancelled if the recovery copy fails.") {
+                Text(previewText, color = if (preview != null) L.text else L.red, fontSize = 12.sp, lineHeight = 18.sp)
+                if (preview != null && !restoreEncrypted) {
+                    Text("This file is not encrypted. Only restore a backup you trust.", color = L.red, fontSize = 12.sp)
                 }
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(previewText, color = if (preview != null) L.text else L.red, fontSize = 12.sp)
-                    if (preview != null && !restoreEncrypted) {
-                        Text("This file is not encrypted. Only restore a backup you trust.", color = L.red, fontSize = 12.sp)
-                    }
-                    if (restoreEncrypted) Field("Backup passphrase", restorePass, { restorePass = it }, secret = true)
-                    Field("Type RESTORE to confirm", confirmText, { confirmText = it })
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = ready,
-                    onClick = { vm.restoreBackup(u, restorePass.takeIf { restoreEncrypted }, onMsg); restoreUri = null }
-                ) { Text("Restore", color = if (ready) L.red else L.muted) }
-            },
-            dismissButton = { TextButton({ restoreUri = null }) { Text("Cancel") } }
-        )
+                if (restoreEncrypted) Field("Backup passphrase", restorePass, { restorePass = it }, secret = true)
+                Field("Type RESTORE to confirm", confirmText, { confirmText = it })
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { restoreUri = null }, Modifier.weight(1f), filled = false)
+                MonoButton("Restore", {
+                    vm.restoreBackup(u, restorePass.takeIf { restoreEncrypted }, onMsg); restoreUri = null
+                }, Modifier.weight(1f), enabled = ready, danger = true)
+            }
+        }
     }
 }
 
@@ -1193,9 +1165,17 @@ private fun AboutPage(onBack: () -> Unit) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 BrandMark(64.dp)
                 Text("Arthak", color = L.text, fontSize = 22.sp)
+                Text(
+                    "A private, offline ledger for expenses, splits and budgets. No account, cloud, ads or analytics.",
+                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp
+                )
+                Text(
+                    "Payment prompts use app-open metadata only; you type every amount.",
+                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Num("Version ${BuildConfig.VERSION_NAME}" + if (BuildConfig.AUTOFILL) " · auto-fill build" else "", size = 13.sp, color = L.muted)
-                    InfoTip("A private expense tracker. Data lives only in a local database. No analytics, ads or account. Internet is used only for app updates.")
+                    InfoTip("Internet is used only for optional app updates. Entries, backups and reminders stay on this phone.")
                 }
             }
         }
@@ -1212,7 +1192,10 @@ private fun UpdatesPage(
     val st by Updater.state.collectAsState()
     val auto by p.updateCheck.collectAsState()
     val channel by p.updateChannel.collectAsState()
-    LaunchedEffect(Unit) { Updater.check(ctx, manual = true) }
+    LaunchedEffect(Unit) {
+        if (auto) Updater.check(ctx, manual = false)
+        else { p.setLatestTag(""); Updater.state.value = UpdState.Idle }
+    }
     SubPage("App updates", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -1222,7 +1205,8 @@ private fun UpdatesPage(
                         Num("Version ${BuildConfig.VERSION_NAME}", size = 22.sp, weight = FontWeight.Light)
                         when (val s = st) {
                             is UpdState.Checking -> Text("Checking…", color = L.muted, fontSize = 13.sp)
-                            is UpdState.UpToDate, is UpdState.Idle -> Text("You’re on the latest version.", color = L.green, fontSize = 13.sp)
+                            is UpdState.UpToDate -> Text("You’re up to date.", color = L.green, fontSize = 13.sp)
+                            is UpdState.Idle -> Text(if (auto) "Not checked yet." else "Automatic checks are off. Tap Check now.", color = L.muted, fontSize = 13.sp)
                             is UpdState.Available -> {
                                 Text("${s.info.tag} is available", color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                                 if (s.info.notes.isNotBlank()) Text(s.info.notes.trim().take(420), color = L.muted, fontSize = 12.sp, lineHeight = 18.sp)
@@ -1244,6 +1228,7 @@ private fun UpdatesPage(
                     p.setUpdateCheck(enabled)
                     UpdateScheduler.sync(ctx)
                     if (!enabled) { p.setLatestTag(""); Updater.state.value = UpdState.Idle }
+                    else Updater.check(ctx, manual = true)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     CapInfo("Update channel", "Normal gets stable releases. Developer also gets dev builds.", color = L.text)
@@ -1252,6 +1237,7 @@ private fun UpdatesPage(
                         selected = if (channel == "DEVELOPER") 1 else 0,
                         onSelect = {
                             p.setUpdateChannel(if (it == 0) "NORMAL" else "DEVELOPER")
+                            p.setLatestTag("")   // never keep a subtitle from the other channel
                             UpdateScheduler.sync(ctx)
                             Updater.check(ctx, manual = true)
                         },

@@ -290,15 +290,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repo.seedDefaultHeads(); prefs.setDefaultHeadsSeededV6(true)
     }
     fun saveAccount(a: Account) = viewModelScope.launch { repo.saveAccount(a) }
-    fun adjustBalance(accountId: Long, target: Double, onResult: (Double, String) -> Unit) =
-        viewModelScope.launch {
-            runCatching { repo.adjustBalance(accountId, target) }
-                .onSuccess { diff ->
-                    onResult(diff, if (diff == 0.0) "Already at that balance"
-                    else "Adjusted by ${inr(kotlin.math.abs(diff))} under Suspense")
-                }
-                .onFailure { onResult(0.0, it.message ?: "Could not adjust balance") }
-        }
+
+    /** Saves account details first, then reconciles the balance in the same coroutine so the target is never lost. */
+    fun saveAccount(a: Account, target: Double, onResult: (Double, String) -> Unit) = viewModelScope.launch {
+        runCatching {
+            repo.saveAccount(a)
+            repo.adjustBalance(a.id, target)
+        }.onSuccess { diff ->
+            onResult(diff, if (diff == 0.0) "Already at that balance"
+            else "Adjusted by ${inr(kotlin.math.abs(diff))} under Suspense")
+        }.onFailure { onResult(0.0, it.message ?: "Could not adjust balance") }
+    }
+
     fun deleteAccount(id: Long) = viewModelScope.launch { repo.deleteAccount(id) }
     fun setBudget(name: String, amount: Double) = viewModelScope.launch { repo.setBudget(name, amount) }
     fun addCategory(name: String, kind: String) = viewModelScope.launch { if (name.isNotBlank()) repo.addCategory(name, kind) }

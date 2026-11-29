@@ -294,8 +294,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     LaunchedEffect(Unit) {
         if (vm.prefs.remindersEnabled.value && !Perms.notifications(ctx)) {
             if (!Perms.notificationPermission(ctx)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-            else ctx.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+            else ctx.openSafely(Perms.notificationSettings(ctx))
         }
     }
     BackHandler(enabled = showSettings) { showSettings = false; settingsStart = "home" }

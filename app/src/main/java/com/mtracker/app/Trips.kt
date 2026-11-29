@@ -273,58 +273,58 @@ fun TripsView(vm: MainViewModel, modifier: Modifier = Modifier) {
         val needsAccount = d.fromPersonId == 0L || d.toPersonId == 0L
         var acc by remember(d.id) { mutableLongStateOf(accs.firstOrNull { it.isDefault }?.id ?: accs.firstOrNull()?.id ?: 0L) }
         var note by remember(d.id) { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { settleTarget = null }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap("Settle debt", color = L.text) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Num("${tripWho(people, d.fromPersonId)} pays ${tripWho(people, d.toPersonId)} ${inr(d.amount)}.",
-                        size = 14.sp, color = L.text)
-                    if (needsAccount) {
-                        Picker("Account", accs.firstOrNull { it.id == acc }?.name ?: "Select", accs.map { it.name to it.id }, { acc = it })
-                        Text("Money moves through your account, so your own balance changes too.", color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
-                    } else {
-                        Text("They settle it between themselves. Only the event record changes, not your balance.",
-                            color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
-                    }
-                    Field("Note (optional)", note, { note = it })
-                    if (settleError.isNotBlank()) Text(settleError, color = L.red, fontSize = 12.sp)
+        val canSettle = !needsAccount || acc != 0L
+        AppSheet(onDismiss = { settleTarget = null }, heightFraction = 0.56f) {
+            SheetHeader("Settle debt", "Close one event debt", { settleTarget = null })
+            SheetSection("Debt", "Check who pays whom before saving.") {
+                Num("${tripWho(people, d.fromPersonId)} pays ${tripWho(people, d.toPersonId)} ${inr(d.amount)}.",
+                    size = 14.sp, color = L.text)
+                if (needsAccount) {
+                    Picker("Account", accs.firstOrNull { it.id == acc }?.name ?: "Select", accs.map { it.name to it.id }, { acc = it })
+                    Text("Money moves through your account, so your own balance changes too.", color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
+                } else {
+                    Text("They settle it between themselves. Only the event record changes, not your balance.",
+                        color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
                 }
-            },
-            confirmButton = {
-                TextButton(enabled = !needsAccount || acc != 0L, onClick = {
+                Field("Note (optional)", note, { note = it })
+                if (settleError.isNotBlank()) Text(settleError, color = L.red, fontSize = 12.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { settleTarget = null }, Modifier.weight(1f), filled = false)
+                MonoButton("Settle", {
                     vm.settleTripDebt(d, acc, note.trim(),
                         done = { settleTarget = null }, fail = { settleError = it })
-                }) { Text("Settle") }
-            },
-            dismissButton = { TextButton({ settleTarget = null }) { Text("Cancel") } }
-        )
+                }, Modifier.weight(1f), enabled = canSettle)
+            }
+        }
     }
 
     if (archiveId != 0L) {
-        AlertDialog(
-            onDismissRequest = { archiveId = 0L }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap("Archive this event?", color = L.text) },
-            text = { Text("The event is hidden from the list but its expenses, people and debts stay. You can restore it from Archived.",
-                color = L.muted, fontSize = 13.sp, lineHeight = 18.sp) },
-            confirmButton = {
-                TextButton({ vm.setTripArchived(archiveId, true); openId = 0L; archiveId = 0L }) { Text("Archive") }
-            },
-            dismissButton = { TextButton({ archiveId = 0L }) { Text("Cancel") } }
-        )
+        AppSheet(onDismiss = { archiveId = 0L }, heightFraction = 0.48f) {
+            SheetHeader("Archive this event?", "Hidden, but fully kept", { archiveId = 0L })
+            SheetSection("What happens", "You can restore it from Archived.") {
+                Text("The event is hidden from the list but its expenses, people and debts stay.",
+                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { archiveId = 0L }, Modifier.weight(1f), filled = false)
+                MonoButton("Archive", { vm.setTripArchived(archiveId, true); openId = 0L; archiveId = 0L }, Modifier.weight(1f))
+            }
+        }
     }
 
     if (deleteId != 0L) {
-        AlertDialog(
-            onDismissRequest = { deleteId = 0L }, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-            title = { Cap("Delete permanently?", color = L.text) },
-            text = { Text("The event, its people and its debts are erased. Expenses in your ledger stay, but lose their event link. This cannot be undone.",
-                color = L.muted, fontSize = 13.sp, lineHeight = 18.sp) },
-            confirmButton = {
-                TextButton({ vm.deleteTrip(deleteId); deleteId = 0L }) { Text("Delete", color = L.red) }
-            },
-            dismissButton = { TextButton({ deleteId = 0L }) { Text("Cancel") } }
-        )
+        AppSheet(onDismiss = { deleteId = 0L }, heightFraction = 0.48f) {
+            SheetHeader("Delete permanently?", "This cannot be undone", { deleteId = 0L })
+            SheetSection("What happens", "Ledger expenses stay, but lose their event link.") {
+                Text("The event, its people and its debts are erased. This action is permanent.",
+                    color = L.muted, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", { deleteId = 0L }, Modifier.weight(1f), filled = false)
+                MonoButton("Delete", { vm.deleteTrip(deleteId); deleteId = 0L }, Modifier.weight(1f), danger = true)
+            }
+        }
     }
 }
 
@@ -380,57 +380,58 @@ private fun TripDialog(
         ) { DatePicker(st) }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap(if (existing == null) "New event" else "Edit event", color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
-                Field("Event name", name, { name = it.take(60) })
-                Field("Place (optional)", place, { place = it.take(60) })
-                Column(Modifier.clickable { showStart = true }) {
-                    Cap("Starts")
-                    Text(dayLabel(start), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
-                    Hairline()
-                }
-                Column(Modifier.clickable { showEnd = true }) {
-                    Cap("Ends")
-                    Text(dayLabel(end), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
-                    Hairline()
-                }
-                Field("Budget (optional, INR)", budget, { budget = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, kb = KeyboardType.Decimal)
-                CapInfo("Who", "You are always included.", color = L.text)
-                if (people.isEmpty()) Text("Add people in the Splits tab first.", color = L.muted, fontSize = 13.sp)
-                else {
-                    val rows = people.chunked(4)
-                    rows.forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { p ->
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(L.surface)
-                                        .border(1.dp, if (p.id in selected) L.accent else L.border, RoundedCornerShape(16.dp))
-                                        .clickable { selected = if (p.id in selected) (selected - p.id).toMutableSet() else (selected + p.id).toMutableSet() }
-                                        .padding(8.dp, 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Avatar(p.name, p.photoUri, 38, selected = p.id in selected)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(p.name, color = L.text, fontSize = 12.sp, maxLines = 1)
-                                }
+    AppSheet(onDismiss = onDismiss) {
+        SheetHeader(if (existing == null) "New event" else "Edit event", "People, dates and a soft budget", onDismiss)
+        if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
+        if (name.isBlank()) Text("Add an event name to save.", color = L.red, fontSize = 12.sp)
+        SheetSection("Details", "What this event is and when it runs.") {
+            Field("Event name", name, { name = it.take(60) })
+            Field("Place (optional)", place, { place = it.take(60) })
+            Column(Modifier.clickable { showStart = true }) {
+                Cap("Starts")
+                Text(dayLabel(start), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                Hairline()
+            }
+            Column(Modifier.clickable { showEnd = true }) {
+                Cap("Ends")
+                Text(dayLabel(end), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                Hairline()
+            }
+            Field("Budget (optional, INR)", budget, { budget = cleanAmount(it).take(10) }, kb = KeyboardType.Decimal)
+            Field("Note (optional)", note, { note = it.take(120) })
+        }
+        SheetSection("People", "You are always included.") {
+            if (people.isEmpty()) Text("Add people in the Splits tab first.", color = L.muted, fontSize = 13.sp)
+            else {
+                val rows = people.chunked(4)
+                rows.forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { p ->
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(L.surface)
+                                    .border(1.dp, if (p.id in selected) L.accent else L.border, RoundedCornerShape(16.dp))
+                                    .tactile {
+                                        selected = if (p.id in selected) (selected - p.id).toMutableSet()
+                                        else (selected + p.id).toMutableSet()
+                                    }.padding(8.dp, 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Avatar(p.name, p.photoUri, 38, selected = p.id in selected)
+                                Spacer(Modifier.height(6.dp))
+                                Text(p.name, color = L.text, fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
                 }
-                Field("Note (optional)", note, { note = it.take(120) })
             }
-        },
-        confirmButton = {
-            TextButton(enabled = ready, onClick = {
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Save", {
                 if (ready) onSave(TripDraft(id, name.trim(), place.trim(), start, end, budgetValue, note.trim(), selected.toList()))
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+            }, Modifier.weight(1f), enabled = ready)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -474,72 +475,71 @@ private fun TripExpenseDialog(
         ) { DatePicker(st) }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap("Split on event", color = L.text) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
-                Field("What was it?", title, { title = it.take(80) })
-                Field("Amount (INR)", amount, { amount = it.filter { c -> c.isDigit() || c == '.' }.take(10) }, kb = KeyboardType.Decimal)
-                val payerOptions = (listOf("You" to 0L) + memberIds.filter { it != 0L }
-                    .map { tripWho(people, it) to it })
-                Picker(
-                    label = "Who paid",
-                    value = payerOptions.firstOrNull { it.second == payer }?.first ?: "You",
-                    options = payerOptions,
-                    onPick = { id ->
-                        payer = id
-                        if (id !in shares) shares = (shares + id).toSet()
-                    }
-                )
-                CapInfo("Who shares", "Everyone’s share becomes a debt to the payer. Only debts involving you appear on person pages.", color = L.text)
-                if (memberIds.isEmpty()) Text("Add people to the event first.", color = L.muted, fontSize = 13.sp)
-                else {
-                    val ids = listOf(0L) + memberIds.filter { it != 0L }
-                    ids.chunked(4).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            row.forEach { id ->
-                                Column(
-                                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(L.surface)
-                                        .border(1.dp, if (id in shares) L.accent else L.border, RoundedCornerShape(16.dp))
-                                        .clickable { toggle(id) }.padding(8.dp, 10.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Avatar(tripWho(people, id), people.firstOrNull { it.id == id }?.photoUri ?: "", 38, selected = id in shares)
-                                    Spacer(Modifier.height(6.dp))
-                                    Text(tripWho(people, id), color = L.text, fontSize = 12.sp, maxLines = 1)
-                                }
+    AppSheet(onDismiss = onDismiss) {
+        SheetHeader("Split on event", "Add a shared expense to this event", onDismiss)
+        if (error.isNotBlank()) Text(error, color = L.red, fontSize = 12.sp)
+        SheetSection("Expense", "What was paid and from where.") {
+            Field("What was it?", title, { title = it.take(80) })
+            Field("Amount (INR)", amount, { amount = cleanAmount(it).take(10) }, kb = KeyboardType.Decimal)
+            val payerOptions = (listOf("You" to 0L) + memberIds.filter { it != 0L }
+                .map { tripWho(people, it) to it })
+            Picker(
+                label = "Who paid",
+                value = payerOptions.firstOrNull { it.second == payer }?.first ?: "You",
+                options = payerOptions,
+                onPick = { id ->
+                    payer = id
+                    if (id !in shares) shares = (shares + id).toSet()
+                }
+            )
+            if (payer == 0L) Picker("Account", accounts.firstOrNull { it.id == acc }?.name ?: "Select", accounts.map { it.name to it.id }, { acc = it })
+            Column(Modifier.clickable { showDate = true }) {
+                Cap("Date")
+                Text(dayLabel(date), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
+                Hairline()
+            }
+        }
+        SheetSection("Who shares", "Everyone’s share becomes a debt to the payer.") {
+            if (memberIds.isEmpty()) Text("Add people to the event first.", color = L.muted, fontSize = 13.sp)
+            else {
+                val ids = listOf(0L) + memberIds.filter { it != 0L }
+                ids.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        row.forEach { id ->
+                            Column(
+                                Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(L.surface)
+                                    .border(1.dp, if (id in shares) L.accent else L.border, RoundedCornerShape(16.dp))
+                                    .tactile { toggle(id) }.padding(8.dp, 10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Avatar(tripWho(people, id), people.firstOrNull { it.id == id }?.photoUri ?: "", 38, selected = id in shares)
+                                Spacer(Modifier.height(6.dp))
+                                Text(tripWho(people, id), color = L.text, fontSize = 12.sp, maxLines = 1)
                             }
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Equal", mode == "EQUAL") { mode = "EQUAL" }
-                    Chip("Custom", mode == "CUSTOM") { mode = "CUSTOM" }
-                }
-                if (mode == "CUSTOM") {
-                    CapInfo("Custom parts", "Enter parts, not percentages. Zero means they owe nothing.", color = L.text)
-                    participants.forEach { id ->
-                        Field(tripWho(people, id), weights[id] ?: "1",
-                            { weights = weights + (id to it.filter { c -> c.isDigit() || c == '.' }.take(6)) },
-                            modifier = Modifier.fillMaxWidth(), kb = KeyboardType.Decimal)
-                    }
-                }
-                if (payer == 0L) Picker("Account", accounts.firstOrNull { it.id == acc }?.name ?: "Select", accounts.map { it.name to it.id }, { acc = it })
-                Column(Modifier.clickable { showDate = true }) {
-                    Cap("Date")
-                    Text(dayLabel(date), color = L.text, fontSize = 16.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp))
-                    Hairline()
+            }
+        }
+        SheetSection("Split", "Enter parts, not percentages. Zero means they owe nothing.") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Chip("Equal", mode == "EQUAL") { mode = "EQUAL" }
+                Chip("Custom", mode == "CUSTOM") { mode = "CUSTOM" }
+            }
+            if (mode == "CUSTOM") {
+                participants.forEach { id ->
+                    Field(tripWho(people, id), weights[id] ?: "1",
+                        { weights = weights + (id to cleanAmount(it).take(6)) },
+                        modifier = Modifier.fillMaxWidth(), kb = KeyboardType.Decimal)
                 }
             }
-        },
-        confirmButton = {
-            TextButton(enabled = ready, onClick = {
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+            MonoButton("Save", {
                 if (ready) onSave(TripExpenseDraft(title.trim(), total, payer, participants,
                     allWeights.mapValues { if (mode == "EQUAL") 1.0 else it.value }, acc, date))
-            }) { Text("Save") }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
+            }, Modifier.weight(1f), enabled = ready)
+        }
+    }
 }

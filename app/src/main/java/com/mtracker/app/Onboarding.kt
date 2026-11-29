@@ -187,7 +187,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                                 UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
                                 if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
                                 else if (!notifOk) MonoButton("Open notification settings", {
-                                    ctx.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                                    ctx.openSafely(Perms.notificationSettings(ctx))
                                 }, filled = false)
                                 if (usageOk) Text("Detected payment apps added. Change them in Settings → Payment reminders.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
                             } else {
@@ -215,9 +215,9 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
         }
     }
 
-    if (adding) AccountDialog(null, { adding = false }, { vm.saveAccount(it); adding = false }, {})
+    if (adding) AccountDialog(null, { adding = false }, { saved, _ -> vm.saveAccount(saved); adding = false }, {})
     editing?.let { a ->
-        AccountDialog(a, { editing = null }, { vm.saveAccount(it); editing = null }, { deleteCandidate = a; editing = null })
+        AccountDialog(a, { editing = null }, { saved, _ -> vm.saveAccount(saved); editing = null }, { deleteCandidate = a; editing = null })
     }
     deleteCandidate?.let { a ->
         ConfirmDeleteAccountDialog(
