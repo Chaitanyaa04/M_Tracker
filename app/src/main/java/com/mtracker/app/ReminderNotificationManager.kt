@@ -15,6 +15,9 @@ import kotlinx.coroutines.launch
 
 private const val PI_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
+/** Payment prompts use a disjoint notification-id band; small ids belong to fixed app notices. */
+fun pendingNotificationId(pid: Long): Int = 1000 + pid.toInt()
+
 fun activityPi(c: Context, rc: Int, type: String?, extra: Intent.() -> Unit = {}): PendingIntent {
     val i = Intent(c, MainActivity::class.java).apply {
         flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -58,8 +61,7 @@ object ReminderNotifier {
         scope.launch {
             val p = AppPrefs.get(app)
             val now = System.currentTimeMillis()
-            if (now - p.lastPrompt(pkg) < p.cooldownMs()) return@launch
-            p.setPrompt(pkg, now)
+            if (!p.tryClaimPrompt(pkg, now, p.cooldownMs())) return@launch
             val pid = AppDatabase.get(app).dao().insertPending(
                 Pending(time = now, pkg = pkg, label = label, accountId = accountId)
             )
@@ -83,7 +85,7 @@ object ReminderNotifier {
             .setContentText("Tap to review. Mark mistakes as wrong call.")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(pub)
-            .setAutoCancel(true).setContentIntent(activityPi(c, 8001, null)).build())
+            .setAutoCancel(true).setContentIntent(activityPi(c, 8001, null) { putExtra(Extras.OPEN, "reminders") }).build())
     }
 
     /** Stable id per tag, so Developer channel can stack one notice per release. */
@@ -123,7 +125,7 @@ object ReminderNotifier {
         ensureChannels(c)
         val nm = NotificationManagerCompat.from(c)
         if (!nm.areNotificationsEnabled()) return
-        val nid = pid.toInt()
+        val nid = pendingNotificationId(pid)
         val appLocked = AppPrefs.get(c).lockEnabled.value
 
         // Opening Expense / Income only creates an empty draft. No ledger write happens from the notification.
@@ -192,7 +194,10 @@ object CheckinNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(pub)
             .setAutoCancel(true)
-            .setContentIntent(activityPi(c, 7001, if (pending > 0) null else "EXPENSE") { putExtra(Extras.NOTIF_ID, ID) })
+            .setContentIntent(activityPi(c, 7001, if (pending > 0) null else "EXPENSE") {
+                if (pending > 0) putExtra(Extras.OPEN, "reminders")
+                putExtra(Extras.NOTIF_ID, ID)
+            })
             .addAction(0, "Add expense", activityPi(c, 7002, "EXPENSE") { putExtra(Extras.NOTIF_ID, ID) })
         if (pending == 0 && !appLocked) b.addAction(
             0, "No spending today",

@@ -60,7 +60,8 @@ private data class ParsedBackup(
     val groupDebts: List<GroupDebt>,
     val trips: List<Trip>,
     val tripMembers: List<TripMember>,
-    val tripDebts: List<TripDebt>
+    val tripDebts: List<TripDebt>,
+    val photos: Map<String, String>
 )
 
 /** Full-fidelity local backup, including the local Recycle Bin and change history. */
@@ -133,84 +134,95 @@ object BackupManager {
         return String(cipher.doFinal(ct), Charsets.UTF_8)
     }
 
-    suspend fun toJson(db: AppDatabase): String = withContext(Dispatchers.IO) {
-        val d = db.dao()
-        val accs = d.allAccounts(); val txns = d.allTxns(); val budgets = d.allBudgets()
-        val cats = d.allCategories(); val recs = d.allRecurring(); val persons = d.allPersons()
-        val pendings = d.allPending(); val marks = d.allDayMarks()
-        val deleted = d.allDeletedTxns(); val history = d.allChangeHistory()
-        val groups = d.allGroups(); val groupMembers = d.allGroupMembers(); val groupDebts = d.allGroupDebts()
-        val trips = d.allTrips(); val tripMembers = d.allTripMembers(); val tripDebts = d.allTripDebts()
-        JSONObject().apply {
-            put("app", "Arthak"); put("schema", 8); put("exportedAt", System.currentTimeMillis())
-            put("accounts", JSONArray().also { a -> accs.forEach {
-                a.put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)
-                    .put("opening", it.openingBalance).put("color", it.color)
-                    .put("archived", it.archived).put("default", it.isDefault))
-            } })
-            put("transactions", JSONArray().also { a -> txns.forEach {
-                a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
-                    .put("note", it.note).put("date", it.date).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
-                    .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget).put("created", it.createdAt)
-                    .put("person", it.personId).put("owed", it.owed).put("from", it.routeFrom).put("toPlace", it.routeTo).put("items", it.items)
-                    .put("trip", it.tripId))
-            } })
-            put("persons", JSONArray().also { a -> persons.forEach {
-                a.put(JSONObject().put("id", it.id).put("name", PeopleMath.name(it.name)).put("rel", it.relation).put("phone", it.phone)
-                    .put("note", it.note).put("photo", it.photoUri))
-            } })
-            put("budgets", JSONArray().also { a -> budgets.forEach { a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("amount", it.amount)) } })
-            put("categories", JSONArray().also { a -> cats.forEach {
-                a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("kind", it.kind).put("icon", it.icon)
-                    .put("order", it.sortOrder).put("hidden", it.hidden))
-            } })
-            put("recurring", JSONArray().also { a -> recs.forEach {
-                a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
-                    .put("note", it.note).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
-                    .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget)
-                    .put("freq", it.freq).put("nextDue", it.nextDue).put("pausedUntil", it.pausedUntil))
-            } })
-            put("pending", JSONArray().also { a -> pendings.forEach {
-                a.put(JSONObject().put("id", it.id).put("time", it.time).put("pkg", it.pkg).put("label", it.label)
-                    .put("account", it.accountId).put("amount", JSONObject.NULL).put("merchant", JSONObject.NULL))
-            } })
-            put("daymarks", JSONArray().also { a -> marks.forEach { a.put(JSONObject().put("date", it.date)) } })
-            put("deleted", JSONArray().also { a -> deleted.forEach {
-                a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
-                    .put("note", it.note).put("date", it.date).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
-                    .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget).put("created", it.createdAt)
-                    .put("person", it.personId).put("owed", it.owed).put("from", it.routeFrom).put("toPlace", it.routeTo).put("items", it.items)
-                    .put("trip", it.tripId).put("deletedAt", it.deletedAt))
-            } })
-            put("history", JSONArray().also { a -> history.forEach {
-                a.put(JSONObject().put("id", it.id).put("entity", it.entity).put("entityId", it.entityId)
-                    .put("action", it.action).put("payload", it.payload).put("changedAt", it.changedAt))
-            } })
-            put("groups", JSONArray().also { a -> groups.forEach {
-                a.put(JSONObject().put("id", it.id).put("name", it.name).put("note", it.note).put("createdAt", it.createdAt))
-            } })
-            put("groupMembers", JSONArray().also { a -> groupMembers.forEach {
-                a.put(JSONObject().put("group", it.groupId).put("person", it.personId))
-            } })
-            put("groupDebts", JSONArray().also { a -> groupDebts.forEach {
-                a.put(JSONObject().put("id", it.id).put("group", it.groupId).put("from", it.fromPersonId)
-                    .put("to", it.toPersonId).put("amount", it.amount).put("settled", it.settled))
-            } })
-            put("trips", JSONArray().also { a -> trips.forEach {
-                a.put(JSONObject().put("id", it.id).put("name", it.name).put("place", it.place)
-                    .put("start", it.startDate).put("end", it.endDate).put("budget", it.budget)
-                    .put("note", it.note).put("archived", it.archived).put("created", it.createdAt)
-                    .put("spent", it.spent))
-            } })
-            put("tripMembers", JSONArray().also { a -> tripMembers.forEach {
-                a.put(JSONObject().put("trip", it.tripId).put("person", it.personId))
-            } })
-            put("tripDebts", JSONArray().also { a -> tripDebts.forEach {
-                a.put(JSONObject().put("id", it.id).put("trip", it.tripId).put("from", it.fromPersonId)
-                    .put("to", it.toPersonId).put("amount", it.amount).put("settled", it.settled)
-                    .put("note", it.note).put("created", it.createdAt))
-            } })
-        }.toString()
+    suspend fun toJson(db: AppDatabase, c: Context): String = withContext(Dispatchers.IO) {
+        db.withTransaction {
+            val d = db.dao()
+            val accs = d.allAccounts(); val txns = d.allTxns(); val budgets = d.allBudgets()
+            val cats = d.allCategories(); val recs = d.allRecurring(); val persons = d.allPersons()
+            val pendings = d.allPending(); val marks = d.allDayMarks()
+            val deleted = d.allDeletedTxns(); val history = d.allChangeHistory()
+            val groups = d.allGroups(); val groupMembers = d.allGroupMembers(); val groupDebts = d.allGroupDebts()
+            val trips = d.allTrips(); val tripMembers = d.allTripMembers(); val tripDebts = d.allTripDebts()
+            val photos = JSONObject()
+            persons.forEach { person ->
+                val name = person.photoUri
+                if (name.isNotBlank() && name.length <= 120 && name.matches(Regex("[A-Za-z0-9._-]+")) && !name.contains("..")) {
+                    runCatching { File(c.filesDir, name).takeIf { it.isFile }?.readBytes() }
+                        .getOrNull()?.let { photos.put(name, Base64.encodeToString(it, Base64.NO_WRAP)) }
+                }
+            }
+            JSONObject().apply {
+                put("app", "Arthak"); put("schema", 8); put("exportedAt", System.currentTimeMillis())
+                put("accounts", JSONArray().also { a -> accs.forEach {
+                    a.put(JSONObject().put("id", it.id).put("name", it.name).put("type", it.type)
+                        .put("opening", it.openingBalance).put("color", it.color)
+                        .put("archived", it.archived).put("default", it.isDefault))
+                } })
+                put("transactions", JSONArray().also { a -> txns.forEach {
+                    a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
+                        .put("note", it.note).put("date", it.date).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
+                        .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget).put("created", it.createdAt)
+                        .put("person", it.personId).put("owed", it.owed).put("from", it.routeFrom).put("toPlace", it.routeTo).put("items", it.items)
+                        .put("trip", it.tripId))
+                } })
+                put("persons", JSONArray().also { a -> persons.forEach {
+                    a.put(JSONObject().put("id", it.id).put("name", PeopleMath.name(it.name)).put("rel", it.relation).put("phone", it.phone)
+                        .put("note", it.note).put("photo", it.photoUri))
+                } })
+                put("photos", photos)
+                put("budgets", JSONArray().also { a -> budgets.forEach { a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("amount", it.amount)) } })
+                put("categories", JSONArray().also { a -> cats.forEach {
+                    a.put(JSONObject().put("name", HeadsMath.cleanName(it.name)).put("kind", it.kind).put("icon", it.icon)
+                        .put("order", it.sortOrder).put("hidden", it.hidden))
+                } })
+                put("recurring", JSONArray().also { a -> recs.forEach {
+                    a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
+                        .put("note", it.note).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
+                        .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget)
+                        .put("freq", it.freq).put("nextDue", it.nextDue).put("pausedUntil", it.pausedUntil))
+                } })
+                put("pending", JSONArray().also { a -> pendings.forEach {
+                    a.put(JSONObject().put("id", it.id).put("time", it.time).put("pkg", it.pkg).put("label", it.label)
+                        .put("account", it.accountId).put("amount", JSONObject.NULL).put("merchant", JSONObject.NULL))
+                } })
+                put("daymarks", JSONArray().also { a -> marks.forEach { a.put(JSONObject().put("date", it.date)) } })
+                put("deleted", JSONArray().also { a -> deleted.forEach {
+                    a.put(JSONObject().put("id", it.id).put("type", it.type).put("amount", it.amount).put("merchant", it.merchant)
+                        .put("note", it.note).put("date", it.date).put("category", HeadsMath.cleanName(it.category)).put("account", it.accountId)
+                        .put("to", it.toAccountId ?: JSONObject.NULL).put("tag", it.tag).put("exclude", it.excludeFromBudget).put("created", it.createdAt)
+                        .put("person", it.personId).put("owed", it.owed).put("from", it.routeFrom).put("toPlace", it.routeTo).put("items", it.items)
+                        .put("trip", it.tripId).put("deletedAt", it.deletedAt))
+                } })
+                put("history", JSONArray().also { a -> history.forEach {
+                    a.put(JSONObject().put("id", it.id).put("entity", it.entity).put("entityId", it.entityId)
+                        .put("action", it.action).put("payload", it.payload).put("changedAt", it.changedAt))
+                } })
+                put("groups", JSONArray().also { a -> groups.forEach {
+                    a.put(JSONObject().put("id", it.id).put("name", it.name).put("note", it.note).put("createdAt", it.createdAt))
+                } })
+                put("groupMembers", JSONArray().also { a -> groupMembers.forEach {
+                    a.put(JSONObject().put("group", it.groupId).put("person", it.personId))
+                } })
+                put("groupDebts", JSONArray().also { a -> groupDebts.forEach {
+                    a.put(JSONObject().put("id", it.id).put("group", it.groupId).put("from", it.fromPersonId)
+                        .put("to", it.toPersonId).put("amount", it.amount).put("settled", it.settled))
+                } })
+                put("trips", JSONArray().also { a -> trips.forEach {
+                    a.put(JSONObject().put("id", it.id).put("name", it.name).put("place", it.place)
+                        .put("start", it.startDate).put("end", it.endDate).put("budget", it.budget)
+                        .put("note", it.note).put("archived", it.archived).put("created", it.createdAt)
+                        .put("spent", it.spent))
+                } })
+                put("tripMembers", JSONArray().also { a -> tripMembers.forEach {
+                    a.put(JSONObject().put("trip", it.tripId).put("person", it.personId))
+                } })
+                put("tripDebts", JSONArray().also { a -> tripDebts.forEach {
+                    a.put(JSONObject().put("id", it.id).put("trip", it.tripId).put("from", it.fromPersonId)
+                        .put("to", it.toPersonId).put("amount", it.amount).put("settled", it.settled)
+                        .put("note", it.note).put("created", it.createdAt))
+                } })
+            }.toString()
+        }
     }
 
     /** Parses and fully validates a backup without changing the database. */
@@ -280,6 +292,17 @@ object BackupManager {
             }
             Person(it.getLong("id"), name, it.optString("rel", "").take(50), it.optString("phone", "").take(24),
                 it.optString("note", "").take(300), photo)
+        }
+        val photos = HashMap<String, String>()
+        val photoObj = o.optJSONObject("photos") ?: JSONObject()
+        photoObj.keys().forEach { name ->
+            require(name.length <= 120 && name.matches(Regex("[A-Za-z0-9._-]+")) && !name.contains("..")) {
+                "Invalid person photo reference."
+            }
+            val b64 = photoObj.optString(name, "")
+            val bytes = try { Base64.decode(b64, Base64.NO_WRAP) } catch (e: IllegalArgumentException) { null }
+            require(bytes != null && bytes.isNotEmpty() && bytes.size <= 8_000_000) { "Invalid person photo in backup." }
+            photos[name] = b64
         }
         val knownPersonIds = persons.map { it.id }.toSet()
         // A split share must never resurrect a person who is not in this backup.
@@ -550,7 +573,7 @@ object BackupManager {
         }
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,
-            deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts)
+            deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts, photos)
     }
 
     /** Validate and summarise before asking the user to confirm a restore. */
@@ -562,9 +585,15 @@ object BackupManager {
     }
 
     /** Replaces everything with the backup's contents. Supports encrypted and legacy plaintext backups. */
-    suspend fun restore(db: AppDatabase, rawJson: String, passphrase: String? = null): Int = withContext(Dispatchers.IO) {
+    suspend fun restore(db: AppDatabase, rawJson: String, passphrase: String? = null, c: Context? = null): Int = withContext(Dispatchers.IO) {
         val b = parse(rawJson, passphrase)
         val d = db.dao()
+        if (c != null) b.photos.forEach { (name, b64) ->
+            runCatching {
+                val bytes = Base64.decode(b64, Base64.NO_WRAP)
+                if (bytes.size <= 8_000_000) File(c.filesDir, name).writeBytes(bytes)
+            }
+        }
         db.withTransaction {
             d.clearTxns(); d.clearPersons(); d.clearRecurring(); d.clearAccounts(); d.clearBudgets()
             d.clearCategories(); d.clearPending(); d.clearDayMarks(); d.clearDeletedTxnsAll(); d.clearHistory()
@@ -600,7 +629,7 @@ object BackupManager {
             val dir = File(c.filesDir, "restore-safety").apply { mkdirs() }
             val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now())
             val file = File(dir, "before_restore_${stamp}_${System.currentTimeMillis() % 1000}.json")
-            file.writeText(toJson(AppDatabase.get(c)), Charsets.UTF_8)
+            file.writeText(toJson(AppDatabase.get(c), c), Charsets.UTF_8)
             val snapshots = dir.listFiles().orEmpty()
                 .filter { it.isFile && it.name.startsWith("before_restore_") && it.name.endsWith(".json") }
                 .sortedByDescending { it.lastModified() }
@@ -618,7 +647,7 @@ object BackupManager {
         val pass = p.getBackupPassphrase() ?: return@withContext BackupStatus.NO_PASSPHRASE
         try {
             val dir = DocumentFile.fromTreeUri(c, Uri.parse(uriS)) ?: return@withContext BackupStatus.FAILED
-            val plainJson = toJson(AppDatabase.get(c))
+            val plainJson = toJson(AppDatabase.get(c), c)
             val encryptedJson = encrypt(plainJson, pass)
             val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now())
             val name = "arthak_backup_${stamp}_${System.currentTimeMillis() % 1000}.json"
@@ -653,7 +682,7 @@ object BackupScheduler {
         val p = AppPrefs.get(c)
         if (p.autoBackup.value && p.backupUri.value.isNotBlank() && p.hasBackupPassphrase.value) {
             wm.enqueueUniquePeriodicWork(
-                NAME, ExistingPeriodicWorkPolicy.REPLACE,
+                NAME, ExistingPeriodicWorkPolicy.KEEP,
                 PeriodicWorkRequestBuilder<BackupWorker>(1, TimeUnit.DAYS).build()
             )
         } else wm.cancelUniqueWork(NAME)

@@ -150,6 +150,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val entryGeneration = MutableStateFlow(0L)
     val locked = MutableStateFlow(false)
     val settingsTarget = MutableStateFlow<String?>(null)
+    /** Guards Save so a double tap cannot insert the same entry twice. */
+    private val saving = java.util.concurrent.atomic.AtomicBoolean(false)
 
     init {
         materialize()
@@ -236,20 +238,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun dismissPending(p: Pending) = viewModelScope.launch {
         repo.deletePending(p.id)
         prefs.bumpWrong(p.pkg)   // dismissing = a wrong call: be a bit less eager about this app
-        NotificationManagerCompat.from(getApplication<Application>()).cancel(p.id.toInt())
+        NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(p.id))
     }
 
     fun save(t: Txn, repeat: String, pendingId: Long) = viewModelScope.launch {
-        repo.saveWithRepeat(t, repeat, pendingId)
-        if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingId.toInt())
-        draft.value = null
+        if (!saving.compareAndSet(false, true)) return@launch
+        try {
+            repo.saveWithRepeat(t, repeat, pendingId)
+            if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(pendingId))
+            draft.value = null
+        } finally {
+            saving.set(false)
+        }
     }
 
     /** Saves every row of a custom split together, replacing the old rows when editing. */
     fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long) = viewModelScope.launch {
-        repo.saveRows(rows, removeIds, repeat, pendingId)
-        if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingId.toInt())
-        draft.value = null
+        if (!saving.compareAndSet(false, true)) return@launch
+        try {
+            repo.saveRows(rows, removeIds, repeat, pendingId)
+            if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(pendingId))
+            draft.value = null
+        } finally {
+            saving.set(false)
+        }
     }
 
     /** Deletes a whole split as one action and hands back every row so Undo can restore them all. */
@@ -370,7 +382,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (BackupManager.backupToFolder(app) == BackupManager.BackupStatus.FAILED) {
                 throw IllegalStateException("Encrypted safety backup failed. Restore cancelled.")
             }
-            BackupManager.restore(AppDatabase.get(app), txt, passphrase)
+            BackupManager.restore(AppDatabase.get(app), txt, passphrase, app)
         }
         done(r.fold(
             { "Restored $it transactions" },

@@ -34,17 +34,17 @@ Store these values as GitHub Actions secrets, never in the repository:
 
 The repository is public because the app reads Releases without logging in. No secrets are in the code.
 
-- Every push to `main` builds, tests, signs and publishes a **prerelease** named `dev-1.3.<run number>`. Dev builds are never marked "latest".
+- Every push to `main` builds, tests, signs and publishes a **prerelease** named `dev-9.9.<run number>`. Dev builds are never marked "latest".
 - Stable releases use tags such as `v1.4.0` and are the only releases marked "latest". Tags `v1.3.x` are rejected because `v1.3.0` is already published.
-- Dev version codes start above the installed `v1.3.0` code (`10300`); future stable tags use a much higher code base so they can install over dev builds.
-- Manual workflow runs build and verify an artifact but do **not** publish a Release.
+- Stable version codes use `MAJOR*10000000 + MINOR*10000 + PATCH`; dev builds use a reserved high band so testers on a stable install still receive them.
+- Manual workflow runs build and verify an artifact but do **not** publish a Release or change the public download.
 - The workflow refuses to run without signing secrets and verifies the APK with `apksigner` before upload.
 
 ## Install and updates
 
 First install: download the APK from the Releases page and install it from your file manager. Allow "Install unknown apps" only for that source.
 
-Afterwards, the app checks GitHub daily and on resume. The update source is pinned to the repository this build came from and cannot be changed from Settings. **Normal** (the default) only offers stable `v*` releases; opt into **Developer** in Settings → App updates to also get dev builds. Normal shows one notification per new stable release; Developer shows one notification for each unseen newer release, stacked separately. Downloading is restricted to trusted GitHub Releases HTTPS hosts, capped at 100 MB, checked against the installed signing certificate and package name, required to have a higher Android version code than the installed app, and installed only through Android's own confirmation screen.
+Afterwards, the app checks GitHub daily and on resume. The update source is pinned to the repository this build came from and cannot be changed from Settings. **Normal** (the default) uses GitHub's latest stable release endpoint, so dev builds cannot bury it; opt into **Developer** in Settings → App updates to also get dev builds. Normal shows one notification per new stable release; Developer shows one notification for each unseen newer release, stacked separately. Downloading is restricted to trusted GitHub Releases HTTPS hosts, capped at 100 MB, checked against the installed signing certificate and package name, required to have a higher Android version code than the installed app, and installed only through Android's own confirmation screen.
 
 ## Share with friends
 
@@ -82,7 +82,7 @@ Add the payment apps you use under Settings → Payment reminders. Arthak only n
 
 ## Data safety
 
-- Backups are encrypted locally with AES-256-GCM using your passphrase and include the Recycle Bin and change history. Restore previews and validates the file before asking for confirmation, and makes an app-private safety snapshot first. If a backup folder and passphrase are configured, an encrypted copy is saved there too.
+- Backups are encrypted locally with AES-256-GCM using your passphrase and include the Recycle Bin, change history and person profile photos. Restore previews and validates the file before asking for confirmation, and makes an app-private safety snapshot first. If a backup folder and passphrase are configured, an encrypted copy is saved there too.
 - Deleted transactions go to a local Recycle Bin. Removing an account archives it and moves its ordinary transactions there, while settlement records stay so settled debts keep their money trail; restoring recreates a missing account if needed.
 - Settings → Change history shows a small local log of edits, deletions and restores. Removing a split row during an edit also goes through the Recycle Bin. Removing a person scrubs their share from split metadata so no uncollectable balance is recreated.
 - Accounts support Bank, Cash, UPI, Wallet, Credit card and short custom types. Archived accounts are hidden from pickers but their past transactions are kept.

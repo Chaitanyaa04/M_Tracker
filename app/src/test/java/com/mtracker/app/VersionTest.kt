@@ -11,8 +11,18 @@ class VersionTest {
     }
 
     @Test
+    fun devBuildStaysOfferableAfterStableRelease() {
+        assertTrue(Version.isNewer("dev-9.9.61", "1.4.2"))
+    }
+
+    @Test
     fun nextMinorStableIsNewerThanDevBuild() {
         assertTrue(Version.isNewer("v1.4.0", "1.3.25"))
+    }
+
+    @Test
+    fun patchNumbersCompareNumerically() {
+        assertTrue(Version.isNewer("v1.4.10", "1.4.2"))
     }
 
     @Test
@@ -26,6 +36,12 @@ class VersionTest {
     }
 
     @Test
+    fun malformedTagsAreNeverNewer() {
+        assertFalse(Version.isNewer("v1.4.0+build.5", "1.4.0"))
+        assertFalse(Version.isNewer("release-2.0", "1.4.0"))
+    }
+
+    @Test
     fun devTagsAreRecognised() {
         assertTrue(Version.isDevTag("dev-1.3.53"))
         assertTrue(Version.isDevTag("DEV-1.3.53"))
@@ -33,10 +49,12 @@ class VersionTest {
     }
 
     @Test
-    fun normalChannelOnlyAcceptsStableReleases() {
+    fun normalChannelOnlyAcceptsStrictStableTags() {
         assertTrue(Version.isStableRelease("v1.4.0", false))
-        assertTrue(Version.isStableRelease("1.4.0", false))
-        assertFalse(Version.isStableRelease("dev-1.3.53", false))
+        assertTrue(Version.isStableRelease("v1.4.2", false))
+        assertFalse(Version.isStableRelease("1.4.0", false))
+        assertFalse(Version.isStableRelease("dev-9.9.61", false))
         assertFalse(Version.isStableRelease("v1.4.0-rc1", true))
+        assertFalse(Version.isStableRelease("v1.4.0+build.5", false))
     }
 }

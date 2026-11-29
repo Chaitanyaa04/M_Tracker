@@ -148,7 +148,7 @@ class MainActivity : FragmentActivity() {
                 vm.settingsTarget.value = it
             }
             i.removeExtra(Extras.OPEN)
-            val type = i.getStringExtra(Extras.TYPE) ?: return
+            val type = i.getStringExtra(Extras.TYPE) ?: return   // OPEN-only intents are handled above
             if (type !in ALLOWED_INTERNAL_TYPES) { i.removeExtra(Extras.TYPE); return }
             val nid = i.getIntExtra(Extras.NOTIF_ID, -1)
             if (nid >= 0) NotificationManagerCompat.from(this).cancel(nid)
@@ -285,7 +285,6 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         MonitorController.sync(ctx); CheckinScheduler.sync(ctx); BackupScheduler.sync(ctx); UpdateScheduler.sync(ctx)
         vm.materialize()
-        NotificationManagerCompat.from(ctx).cancel(2)   // remove the old always-on quick-add notification if it's still there
         val pr = vm.prefs
         if (pr.updateCheck.value && System.currentTimeMillis() - pr.lastUpdateCheck.value > 12 * 3_600_000L) Updater.check(ctx)
     }
@@ -293,9 +292,13 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {
-        if (!Perms.notifications(ctx)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+        if (vm.prefs.remindersEnabled.value && !Perms.notifications(ctx)) {
+            if (!Perms.notificationPermission(ctx)) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else ctx.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+        }
     }
-    BackHandler(enabled = showSettings) { showSettings = false }
+    BackHandler(enabled = showSettings) { showSettings = false; settingsStart = "home" }
     BackHandler(enabled = !showSettings) {
         if (tab != 0) {
             tab = 0
@@ -330,7 +333,9 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                     }
                     Icon(
                         if (showSettings) Icons.Rounded.Close else Icons.Rounded.Tune, "Settings", tint = L.text,
-                        modifier = Modifier.size(24.dp).clickable { showSettings = !showSettings }
+                        modifier = Modifier.size(24.dp).clickable {
+                            if (showSettings) { showSettings = false; settingsStart = "home" } else showSettings = true
+                        }
                     )
                 }
             },

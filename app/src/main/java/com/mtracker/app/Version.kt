@@ -5,26 +5,33 @@ package com.mtracker.app
  * Kept separate from Android code so it can be unit tested without a device.
  */
 object Version {
-    private fun nums(v: String) = v.trim()
-        .removePrefix("v")
-        .removePrefix("V")
-        .split(".", "-")
-        .mapNotNull { it.toIntOrNull() }
+    private val NUMERIC = Regex("^\\d+\\.\\d+\\.\\d+$")
+    private val STABLE = Regex("^v\\d+\\.\\d+\\.\\d+$")
+
+    private fun core(v: String): String? {
+        val t = v.trim()
+        val c = when {
+            t.startsWith("dev-", true) -> t.substring(4)
+            t.startsWith("v", true) -> t.substring(1)
+            else -> t
+        }
+        return c.takeIf { NUMERIC.matches(it) }
+    }
+
+    private fun nums(v: String): List<Int>? = core(v)?.split('.')?.map { it.toInt() }
 
     fun isNewer(tag: String, current: String): Boolean {
-        val a = nums(tag)
-        val b = nums(current)
-        for (i in 0 until maxOf(a.size, b.size)) {
-            val x = a.getOrElse(i) { 0 }
-            val y = b.getOrElse(i) { 0 }
-            if (x != y) return x > y
+        val a = nums(tag) ?: return false
+        val b = nums(current) ?: return false
+        for (i in 0..2) {
+            if (a[i] != b[i]) return a[i] > b[i]
         }
         return false
     }
 
     fun isDevTag(tag: String): Boolean = tag.trim().startsWith("dev-", true)
 
-    /** Normal users only see real releases; developers also see tagged dev builds. */
+    /** Normal users only see strict stable tags like v1.4.2; developers also see tagged dev builds. */
     fun isStableRelease(tag: String, prerelease: Boolean): Boolean =
-        !isDevTag(tag) && !prerelease
+        !prerelease && STABLE.matches(tag.trim())
 }

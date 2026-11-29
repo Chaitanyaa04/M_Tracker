@@ -277,6 +277,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val p = vm.prefs
     val live by p.liveDetect.collectAsState()
+    val remindersOn by p.remindersEnabled.collectAsState()
     val cd by p.cooldownSec.collectAsState()
     val delay by p.delaySec.collectAsState()
     val links by p.appAccounts.collectAsState()
@@ -298,6 +299,16 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 CapInfo("How it works", "Arthak sees only which payment app you opened, then asks expense, income or wrong call. No notification text, SMS, screens, contacts, balances or amounts. You type those yourself. Built as a hobby project: no account, cloud, ads or data selling.", color = L.text)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Chip("On", remindersOn) {
+                        p.setRemindersEnabled(true)
+                        MonitorController.sync(ctx)
+                    }
+                    Chip("Off", !remindersOn) {
+                        p.setRemindersEnabled(false)
+                        MonitorController.sync(ctx)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Quietly", !live) { p.setLive(false); MonitorController.sync(ctx) }
                     Chip("Instantly", live) { p.setLive(true); MonitorController.sync(ctx) }
                     InfoTip(if (!live) "Checks about every 15 minutes. Short glances are ignored; nothing sits in your notification shade."
@@ -307,8 +318,11 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120).forEach { (l, s) -> Chip(l, delay == s) { p.setDelay(s) } }
                 }
                 UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
-                if (!notifOk) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
-                StatusPill(DetectStatus("Payment prompts", usageOk), null)
+                if (!Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                else if (!notifOk) MonoButton("Open notification settings", {
+                    ctx.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                }, filled = false)
+                StatusPill(DetectStatus("Payment prompts", remindersOn && usageOk && notifOk), null)
                 CapInfo("Quiet period", "After one prompt, that app stays quiet for this long. Wrong calls make it less eager.", color = L.text)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120, "5m" to 300, "10m" to 600).forEach { (l, s2) -> Chip(l, cd == s2) { p.setCooldown(s2) } }
@@ -347,6 +361,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     suggested.forEach { (label, pkg) ->
                         Column(
                             Modifier.width(92.dp).clip(RoundedCornerShape(18.dp)).clickable {
+                                p.setRemindersEnabled(true)
                                 p.setApp(pkg, defaultAccount(label, accs)); MonitorController.sync(ctx)
                             }.padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
@@ -373,6 +388,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                 lazyItems(shown, key = { it.second }) { (label, pkg) ->
                     val on = links.containsKey(pkg)
                     Row(Modifier.fillMaxWidth().clickable {
+                        if (!on) p.setRemindersEnabled(true)
                         p.setApp(pkg, if (on) null else defaultAccount(label, accs)); MonitorController.sync(ctx)
                     }.padding(24.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIcon(pkg, 38.dp); Spacer(Modifier.width(14.dp))
@@ -397,6 +413,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                     items(accs, key = { it.id }) { a ->
                         val on = links[pkg].orEmpty().contains(a.id)
                         Row(Modifier.fillMaxWidth().clickable {
+                            p.setRemindersEnabled(true)
                             p.toggleAppAccount(pkg, a.id); MonitorController.sync(ctx)
                         }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(a.name, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))

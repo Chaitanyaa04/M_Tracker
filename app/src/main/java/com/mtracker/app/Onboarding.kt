@@ -116,6 +116,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
     val last = 3
 
     LaunchedEffect(wantReminders, suggested, accs) {
+        vm.prefs.setRemindersEnabled(wantReminders)
         suggested.forEach { (label, pkg) ->
             val linked = vm.prefs.apps.value.containsKey(pkg)
             if (wantReminders && !linked) vm.prefs.setApp(pkg, defaultAccount(label, accs))
@@ -184,7 +185,10 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
                             }
                             if (wantReminders) {
                                 UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
-                                if (Build.VERSION.SDK_INT >= 33 && !notifOk) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                                if (Build.VERSION.SDK_INT >= 33 && !Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                                else if (!notifOk) MonoButton("Open notification settings", {
+                                    ctx.openSafely(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                                }, filled = false)
                                 if (usageOk) Text("Detected payment apps added. Change them in Settings → Payment reminders.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
                             } else {
                                 Text("No problem — you can turn reminders on later in Settings.", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)

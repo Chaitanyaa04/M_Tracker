@@ -16,6 +16,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -51,6 +52,7 @@ sealed class UpdState {
 object Updater {
     val state = MutableStateFlow<UpdState>(UpdState.Idle)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var checkJob: Job? = null
 
     private const val MAX_API_BYTES = 2 * 1024 * 1024
     private const val MAX_APK_BYTES = 100L * 1024 * 1024
@@ -73,34 +75,38 @@ object Updater {
 
     fun isNewer(tag: String, current: String): Boolean = Version.isNewer(tag, current)
 
+    /** The fixed-name "latest" asset is for friends; updates always use the tag-matched APK. */
+    private fun expectedAssetName(tag: String): String? {
+        val t = tag.trim()
+        val core = when {
+            t.startsWith("dev-", true) -> t.substring(4)
+            t.startsWith("v", true) -> t.substring(1)
+            else -> return null
+        }
+        if (!core.matches(Regex("^\\d+\\.\\d+\\.\\d+$"))) return null
+        return "Arthak-$core.apk"
+    }
+
     private fun parseRelease(o: JSONObject): UpdateInfo? {
         if (o.optBoolean("draft", false)) return null
         val tag = o.optString("tag_name")
-        if (tag.isBlank()) return null
+        val assetName = expectedAssetName(tag) ?: return null
         val assets = o.optJSONArray("assets") ?: return null
         var url = ""; var size = 0L
         for (i in 0 until assets.length()) {
             val a = assets.getJSONObject(i)
-            if (a.optString("name").endsWith(".apk", true)) {
-                val dl = a.optString("browser_download_url")
-                // Only ever download from GitHub's own hosts, over HTTPS.
-                if (!isTrustedDownloadUrl(dl)) continue
-                url = dl; size = a.optLong("size"); break
-            }
+            if (!a.optString("name").equals(assetName, true)) continue
+            val dl = a.optString("browser_download_url")
+            // Only ever download from GitHub's own hosts, over HTTPS.
+            if (!isTrustedDownloadUrl(dl)) continue
+            url = dl; size = a.optLong("size"); break
         }
         return if (url.isEmpty()) null
         else UpdateInfo(tag, o.optString("body"), url, size, o.optBoolean("prerelease", false))
     }
 
-    /**
-     * Public release list only. Normal users get stable releases even while dev builds are
-     * published; developers see dev and stable releases. Newest first, as GitHub returns them.
-     */
-    suspend fun fetchReleases(c: Context, channel: String = "NORMAL", max: Int = 20): List<UpdateInfo> = withContext(Dispatchers.IO) {
-        val r = repo()
-        if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext emptyList()
-        val limit = max.coerceIn(1, 100)
-        val conn = URL("https://api.github.com/repos/$r/releases?per_page=$limit").openConnection() as HttpURLConnection
+    private fun readJsonBody(url: String): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000; conn.readTimeout = 15_000
             conn.instanceFollowRedirects = false   // never follow redirects off api.github.com
@@ -109,22 +115,41 @@ object Updater {
             if (conn.responseCode != HttpURLConnection.HTTP_OK) {
                 throw IllegalStateException("GitHub answered ${conn.responseCode}. Is the repository public and does it have a release?")
             }
-            val body = conn.inputStream.use { readTextBounded(it, MAX_API_BYTES) }
-            val releases = JSONArray(body)
-            val out = ArrayList<UpdateInfo>(releases.length())
-            for (i in 0 until releases.length()) {
-                val info = parseRelease(releases.getJSONObject(i)) ?: continue
-                if (channel != "DEVELOPER" && !Version.isStableRelease(info.tag, info.prerelease)) continue
-                out.add(info)
-            }
-            out
+            return conn.inputStream.use { readTextBounded(it, MAX_API_BYTES) }
         } finally {
             conn.disconnect()
         }
     }
 
-    suspend fun fetchLatest(c: Context, channel: String = "NORMAL"): UpdateInfo? =
-        fetchReleases(c, channel, 10).firstOrNull()
+    /** Developer channel sees tagged dev builds and stable releases. */
+    suspend fun fetchReleases(c: Context, channel: String = "NORMAL", max: Int = 20): List<UpdateInfo> = withContext(Dispatchers.IO) {
+        val r = repo()
+        if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext emptyList()
+        val limit = max.coerceIn(1, 100)
+        val releases = JSONArray(readJsonBody("https://api.github.com/repos/$r/releases?per_page=$limit"))
+        val out = ArrayList<UpdateInfo>(releases.length())
+        for (i in 0 until releases.length()) {
+            val info = parseRelease(releases.getJSONObject(i)) ?: continue
+            if (channel != "DEVELOPER" && !Version.isStableRelease(info.tag, info.prerelease)) continue
+            out.add(info)
+        }
+        out
+    }
+
+    /**
+     * Normal users must not miss a stable release just because many dev builds fill the list.
+     * GitHub's /releases/latest endpoint ignores prereleases, so it is the reliable source.
+     */
+    suspend fun fetchLatest(c: Context, channel: String = "NORMAL"): UpdateInfo? = withContext(Dispatchers.IO) {
+        val r = repo()
+        if (!isValidRepo(r) || r.startsWith("YOUR_USER")) return@withContext null
+        if (channel == "DEVELOPER") {
+            return@withContext fetchReleases(c, channel, 20).firstOrNull()
+        }
+        val info = parseRelease(JSONObject(readJsonBody("https://api.github.com/repos/$r/releases/latest")))
+            ?: return@withContext null
+        if (Version.isStableRelease(info.tag, info.prerelease)) info else null
+    }
 
     fun canOffer(info: UpdateInfo?, channel: String, current: String): Boolean =
         info != null && isNewer(info.tag, current) &&
@@ -169,13 +194,15 @@ object Updater {
 
     /** Checks and updates app state + the cached "latest version". Safe to call often. */
     fun check(c: Context, manual: Boolean = false) {
+        checkJob?.cancel()
         val app = c.applicationContext
-        scope.launch {
+        checkJob = scope.launch {
             val p = AppPrefs.get(app)
             if (manual) state.value = UpdState.Checking
             try {
                 val channel = p.updateChannel.value
                 val info = fetchLatest(app, channel)
+                if (p.updateChannel.value != channel) return@launch   // a newer check superseded this one
                 p.setLastUpdateCheck(System.currentTimeMillis())
                 if (info != null && canOffer(info, channel, BuildConfig.VERSION_NAME)) {
                     p.setLatestTag(info.tag); state.value = UpdState.Available(info)
@@ -184,6 +211,7 @@ object Updater {
                 }
             } catch (e: Exception) {
                 if (manual) state.value = UpdState.Error(e.message ?: "Couldn't check for updates")
+                else { p.setLatestTag(""); state.value = UpdState.Idle }
             }
         }
     }
@@ -331,9 +359,14 @@ class UpdateWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) 
         if (!p.updateCheck.value) return Result.success()
         try {
             val channel = p.updateChannel.value
-            val releases = Updater.fetchReleases(applicationContext, channel, 20)
+            val offered = if (channel == "DEVELOPER") {
+                Updater.fetchReleases(applicationContext, channel, 20)
+                    .filter { Updater.canOffer(it, channel, BuildConfig.VERSION_NAME) }
+            } else {
+                listOfNotNull(Updater.fetchLatest(applicationContext, channel))
+                    .filter { Updater.canOffer(it, channel, BuildConfig.VERSION_NAME) }
+            }
             p.setLastUpdateCheck(System.currentTimeMillis())
-            val offered = releases.filter { Updater.canOffer(it, channel, BuildConfig.VERSION_NAME) }
             if (offered.isEmpty()) {
                 p.setLatestTag("")
             } else {
@@ -349,7 +382,7 @@ class UpdateWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, p) 
                     p.markUpdateSeen(unseen.map { it.tag }.toSet())
                 }
             }
-        } catch (e: Exception) { /* offline: try again tomorrow */ }
+        } catch (e: Exception) { return Result.retry() }
         return Result.success()
     }
 }

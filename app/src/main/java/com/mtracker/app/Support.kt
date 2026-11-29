@@ -13,6 +13,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.widget.Toast
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.ByteArrayOutputStream
@@ -133,6 +134,8 @@ class AppPrefs private constructor(c: Context) {
     val backupFiles = MutableStateFlow(loadBackupFiles())
     val cooldownSec = MutableStateFlow(sp.getInt("cooldown", 120))            // quiet period after a prompt: 10 s to 10 min
     val liveDetect = MutableStateFlow(sp.getBoolean("live", false))          // instant detection needs a status notification
+    /** Payment reminders start on by default; onboarding "No thanks" persists an opt-out. */
+    val remindersEnabled = MutableStateFlow(sp.getBoolean("reminders", true))
     val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
     val updateCheck = MutableStateFlow(sp.getBoolean("updcheck", true))
     /** NORMAL sees stable releases only; DEVELOPER also sees dev builds. Default is NORMAL. */
@@ -268,7 +271,14 @@ class AppPrefs private constructor(c: Context) {
     fun cooldownMs(): Long = cooldownSec.value * 1000L
     fun lastPrompt(pkg: String): Long = sp.getLong("lp_$pkg", 0L)
     fun setPrompt(pkg: String, t: Long) { sp.edit().putLong("lp_$pkg", t).apply() }
+    /** Atomic quiet-period claim, so the scan worker and live monitor cannot both prompt. */
+    @Synchronized fun tryClaimPrompt(pkg: String, now: Long, windowMs: Long): Boolean {
+        if (now - lastPrompt(pkg) < windowMs) return false
+        setPrompt(pkg, now)
+        return true
+    }
     fun setLive(v: Boolean) { liveDetect.value = v; sp.edit().putBoolean("live", v).apply() }
+    fun setRemindersEnabled(v: Boolean) { remindersEnabled.value = v; sp.edit().putBoolean("reminders", v).apply() }
     fun setLastScan(v: Long) { lastScan.value = v; sp.edit().putLong("lastscan", v).apply() }
     fun setUpdateCheck(v: Boolean) { updateCheck.value = v; sp.edit().putBoolean("updcheck", v).apply() }
     fun setUpdateChannel(v: String) {
@@ -381,8 +391,13 @@ object Perms {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    fun notifications(c: Context): Boolean =
+    /** Runtime permission only. Use notifications() for actual readiness. */
+    fun notificationPermission(c: Context): Boolean =
         Build.VERSION.SDK_INT < 33 || ContextCompat.checkSelfPermission(c, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    /** Includes Android's app-level notification switch, not just the runtime permission. */
+    fun notifications(c: Context): Boolean =
+        notificationPermission(c) && NotificationManagerCompat.from(c).areNotificationsEnabled()
 
     fun label(c: Context, pkg: String): String = try {
         val pm = c.packageManager
@@ -395,7 +410,7 @@ object MonitorController {
      *  Instant mode (opt-in): foreground service with a small status notification. */
     fun sync(c: Context) {
         val p = AppPrefs.get(c)
-        val have = p.appAccounts.value.isNotEmpty() && Perms.usage(c)
+        val have = p.remindersEnabled.value && p.appAccounts.value.isNotEmpty() && Perms.usage(c)
         val live = have && p.liveDetect.value
         val i = Intent(c, AppLaunchMonitorService::class.java)
         try {
