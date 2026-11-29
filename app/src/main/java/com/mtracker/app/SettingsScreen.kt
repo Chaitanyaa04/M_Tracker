@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -1028,7 +1029,11 @@ private fun ChangeHistoryPage(vm: MainViewModel, onBack: () -> Unit) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CapInfo("Recent local changes", "Edits, deletions and restores with their earlier values. The log stays on this phone.", color = L.text)
-                SegmentedChoice(listOf("All", "Entries", "People & events"), filter) { filter = it }
+                SegmentedChoice(
+                    labels = listOf("All", "Entries", "People & events"),
+                    selected = filter,
+                    onSelect = { filter = it }
+                )
             }
             Hairline()
         }

@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -468,7 +469,7 @@ private fun DayEntriesPanel(
                 TxnRow(
                     t, names, people, tripNames,
                     onClick = { if (!t.type.startsWith("PERSON")) onOpen(t) },
-                    onDelete = onDelete, canDelete = !t.type.startsWith("PERSON"),
+                    onDelete = { onDelete(t) }, canDelete = !t.type.startsWith("PERSON"),
                     divider = i < list.lastIndex
                 )
             }

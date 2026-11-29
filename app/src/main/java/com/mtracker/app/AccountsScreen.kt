@@ -278,7 +278,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                 }
             }
             Cap("Long-press a card and drag left or right to reorder",
-                Modifier.padding(horizontal = 24.dp, top = 4.dp), color = L.muted)
+                Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp), color = L.muted)
             Hairline(Modifier.padding(top = 8.dp))
         }
         if (cur != null) {
