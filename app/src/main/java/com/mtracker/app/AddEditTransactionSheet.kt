@@ -543,7 +543,8 @@ fun AddEditTransactionSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Open partway so the header delete control is immediately reachable; drag up for more details.
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
