@@ -881,15 +881,16 @@ fun AddEditTransactionSheet(
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        modifier = Modifier.fillMaxHeight(0.78f),
-        // Open around three quarters of the screen: delete is reachable and details need less dragging.
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
     ) {
+        // Keep the height cap on the content, not the sheet: sizing the sheet itself makes
+        // Material3 anchor the shortened sheet at the top. Here the sheet stays bottom-anchored
+        // and rises smoothly, with the fields scrolling inside roughly three quarters of the screen.
         Column(
-            Modifier.verticalScroll(rememberScrollState()).imePadding()
+            Modifier.fillMaxHeight(0.78f).verticalScroll(rememberScrollState()).imePadding()
                 .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
