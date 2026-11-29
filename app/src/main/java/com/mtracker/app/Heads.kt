@@ -198,16 +198,20 @@ fun HeadTile(name: String, size: Dp = 40.dp, modifier: Modifier = Modifier, stor
 // ---------------------------------------------------------------- quick strip
 @Composable
 fun HeadChoice(name: String, selected: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(14.dp)
     Column(
-        modifier.clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        modifier.clip(shape)
+            .background(if (selected) L.accent.copy(alpha = 0.14f) else Color.Transparent)
+            .border(1.dp, if (selected) L.accent.copy(alpha = 0.7f) else Color.Transparent, shape)
+            .clickable(onClick = onClick).padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            Modifier.then(if (selected) Modifier.border(2.dp, headColor(name, L.dark), RoundedCornerShape(18.dp)) else Modifier).padding(3.dp)
+            Modifier.then(if (selected) Modifier.border(2.dp, L.accent, RoundedCornerShape(18.dp)) else Modifier).padding(3.dp)
         ) { HeadTile(name, 52.dp) }
         Spacer(Modifier.height(4.dp))
         Text(
-            name, color = if (selected) L.text else L.muted, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
+            name, color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 2, lineHeight = 14.sp,
             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 2.dp)
         )
     }
@@ -329,6 +333,7 @@ fun EntryTypeSwitch(
 fun HeadsSheet(
     heads: List<Category>, initialKind: String, selected: String?, usage: Map<String, Int>,
     showKindSwitch: Boolean, label: String = "Choose a head", hint: String? = null,
+    autoFocusSearch: Boolean = true,
     onPick: (String, String) -> Unit, onCreate: ((String, String, String) -> Unit)? = null,
     onTransfer: (() -> Unit)? = null, onDismiss: () -> Unit
 ) {
@@ -387,7 +392,7 @@ fun HeadsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 showTransfer = onTransfer != null
             )
-            Field("Search heads", q, { q = it }, autoFocus = true)
+            Field("Search heads", q, { q = it }, autoFocus = autoFocusSearch)
         }
         LazyVerticalGrid(
             GridCells.Fixed(4), Modifier.fillMaxWidth().height(420.dp),   // fixed so type switches never resize the tray

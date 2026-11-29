@@ -540,6 +540,12 @@ object BackupManager {
         require((liveSplitIds intersect binnedSplitIds).isEmpty()) {
             "A split exists in both the ledger and the recycle bin."
         }
+        // A live consolidated row may supersede an old group, but that old group must not
+        // also still be live. Recycled old rows are allowed; restore clears them safely.
+        val liveSuperseded = txns.mapNotNull { parseSplit(it.items)?.supersedes?.takeIf { it != 0L } }.toSet()
+        require((liveSplitIds intersect liveSuperseded).isEmpty()) {
+            "A superseded split is still in the ledger."
+        }
 
         return ParsedBackup(o.optLong("exportedAt", 0L), accs, txns, persons, budgets, cats, recs, pending, marks,
             deleted, history, groups, groupMembers, groupDebts, trips, tripMembers, tripDebts)

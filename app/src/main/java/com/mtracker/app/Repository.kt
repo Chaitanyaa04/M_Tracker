@@ -112,17 +112,19 @@ class Repository(private val db: AppDatabase) {
     /** Undo after a swipe-delete: put the row back and clear its Recycle Bin entry. */
     suspend fun restore(t: Txn) = db.withTransaction { insertRestored(t, t.id) }
 
-    private suspend fun deleteOne(t: Txn) {
+    /** Returns true only when a live row was actually recycled, so stale UI callbacks cannot report a false deletion. */
+    private suspend fun deleteOne(t: Txn): Boolean {
         // Settlement rows are the money trail behind settled debts; never recycle them.
-        if (PeopleMath.isSettlement(t) || d.txnById(t.id) == null) return
+        if (PeopleMath.isSettlement(t) || d.txnById(t.id) == null) return false
         d.deleteDeletedTxn(t.id)
         d.insertDeletedTxn(t.asDeleted())
         record("TXN", t.id, "DELETE", t.asJson().toString())
         d.delete(t)
         adjustTripSpent(t, -t.amount)
+        return true
     }
 
-    suspend fun delete(t: Txn) = db.withTransaction { deleteOne(t) }
+    suspend fun delete(t: Txn): Boolean = db.withTransaction { deleteOne(t) }
 
     /** A split is one logical entry: deleting or undoing it must move every row together. */
     suspend fun groupRows(t: Txn): List<Txn> {
@@ -131,24 +133,53 @@ class Repository(private val db: AppDatabase) {
     }
 
     suspend fun deleteGroup(t: Txn): List<Txn> = db.withTransaction {
-        val rows = groupRows(t)
-        rows.forEach { deleteOne(it) }
-        rows
+        groupRows(t).filter { deleteOne(it) }
     }
 
-    suspend fun restoreRows(rows: List<Txn>) = db.withTransaction {
-        rows.forEach { insertRestored(it, it.id) }
+    /** A group folded into a consolidated row must never come back from the bin as extra rows. */
+    private suspend fun hasConsolidatedReplacement(gid: Long): Boolean = gid != 0L &&
+        (d.allTxns().any { parseSplit(it.items)?.supersedes == gid } ||
+            d.allDeletedTxns().any { parseSplit(it.items)?.supersedes == gid })
+
+    /** Returns how many rows were really restored; superseded undo rows are skipped. */
+    suspend fun restoreRows(rows: List<Txn>): Int = db.withTransaction {
+        var restored = 0
+        rows.forEach { t ->
+            val gid = splitGroupId(t.items)
+            if (gid == 0L || !hasConsolidatedReplacement(gid)) {
+                if (insertRestored(t, t.id)) restored += 1
+            }
+        }
+        restored
     }
 
-    private suspend fun restoreDeletedOne(item: DeletedTxn) {
+    private suspend fun restoreDeletedOne(item: DeletedTxn): Boolean {
         val t = item.asTxn().withoutMissingPerson()
-        if (insertRestored(t, item.id)) record("TXN", item.id, "RESTORE", t.asJson().toString())
+        return if (insertRestored(t, item.id)) {
+            record("TXN", item.id, "RESTORE", t.asJson().toString())
+            true
+        } else false
     }
 
-    suspend fun restoreDeleted(item: DeletedTxn) = db.withTransaction {
+    /** Returns how many rows were really restored; 0 means the bin held only superseded duplicates. */
+    suspend fun restoreDeleted(item: DeletedTxn): Int = db.withTransaction {
         val gid = splitGroupId(item.items)
-        if (gid == 0L) restoreDeletedOne(item)
-        else d.allDeletedTxns().filter { splitGroupId(it.items) == gid }.forEach { restoreDeletedOne(it) }
+        if (gid != 0L && hasConsolidatedReplacement(gid)) {
+            // The logical bill already lives in one row. Clear the stale siblings and keep an audit trail.
+            d.allDeletedTxns().filter { splitGroupId(it.items) == gid }.forEach { stale ->
+                d.deleteDeletedTxn(stale.id)
+                record("TXN", stale.id, "MERGED_CLEARED", "")
+            }
+            0
+        } else if (gid == 0L) {
+            if (restoreDeletedOne(item)) 1 else 0
+        } else {
+            var restored = 0
+            d.allDeletedTxns().filter { splitGroupId(it.items) == gid }.forEach {
+                if (restoreDeletedOne(it)) restored += 1
+            }
+            restored
+        }
     }
 
     suspend fun deleteDeletedForever(id: Long) = db.withTransaction {
@@ -208,8 +239,19 @@ class Repository(private val db: AppDatabase) {
     /** One save for a custom split: drop rows that were removed, write the rest as a set. */
     suspend fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long) = db.withTransaction {
         val keep = rows.map { it.id }.toSet()
+        val replacementGroups = rows.mapNotNull { parseSplit(it.items)?.supersedes?.takeIf { it != 0L } }.toSet()
         removeIds.distinct().filter { it != 0L && it !in keep }.forEach { id ->
-            d.txnById(id)?.let { delete(it) }   // same recycle bin and history as every other delete
+            d.txnById(id)?.let { old ->
+                if (delete(old)) {
+                    val gid = splitGroupId(old.items)
+                    // Old person rows are now represented by the consolidated row's shares.
+                    // Leaving them in the bin would let a later restore double-count the bill.
+                    if (gid != 0L && gid in replacementGroups) {
+                        d.deleteDeletedTxn(id)
+                        record("TXN", id, "MERGED_CLEARED", old.asJson().toString())
+                    }
+                }
+            }
         }
         if (rows.isEmpty()) {
             if (pendingId != 0L) d.deletePending(pendingId)

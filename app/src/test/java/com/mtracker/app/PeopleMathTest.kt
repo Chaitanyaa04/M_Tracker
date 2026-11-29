@@ -3,6 +3,7 @@ package com.mtracker.app
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.test.assertFalse
 
 class PeopleMathTest {
     @Test
@@ -50,5 +51,62 @@ class PeopleMathTest {
         assertEquals(-50.0, lent.accountDelta())
         assertEquals(50.0, repaid.accountDelta())
         assertEquals(0.0, PeopleMath.balances(listOf(lent, repaid))[2]!!)
+    }
+
+    @Test
+    fun oneConsolidatedRowKeepsYourShareAndEveryDebt() {
+        val bill = Txn(
+            type = "EXPENSE", amount = 100.0, date = 0L, accountId = 1,
+            items = attachSplit("", SplitInfo(7, mapOf(2L to 30.0, 3L to 20.0), oneRow = true))
+        )
+        assertEquals(50.0, bill.myAmount)
+        assertEquals(-100.0, bill.accountDelta())
+        val b = PeopleMath.balances(listOf(bill))
+        assertEquals(30.0, b[2])
+        assertEquals(20.0, b[3])
+        assertEquals(2, b.size)
+    }
+
+    @Test
+    fun noteOnlyRowCreatesNoDebts() {
+        val bill = Txn(
+            type = "EXPENSE", amount = 100.0, date = 0L, accountId = 1,
+            items = attachSplit("", SplitInfo(8, mapOf(2L to 0.0), noteOnly = true, oneRow = true))
+        )
+        assertEquals(100.0, bill.myAmount)
+        assertTrue(PeopleMath.balances(listOf(bill)).isEmpty())
+        assertTrue(parseSplit(bill.items)!!.noteOnly)
+    }
+
+    @Test
+    fun oldPersonRowIsNotCountedTwiceFromMetadata() {
+        val old = Txn(
+            type = "EXPENSE", amount = 30.0, date = 0L, accountId = 1, personId = 2, owed = 30.0,
+            items = attachSplit("", SplitInfo(9, mapOf(2L to 30.0)))
+        )
+        assertEquals(30.0, PeopleMath.balances(listOf(old))[2])
+    }
+
+    @Test
+    fun oldYouRowKeepsItsOwnAmountDespiteShareMetadata() {
+        val oldYou = Txn(
+            type = "EXPENSE", amount = 40.0, date = 0L, accountId = 1,
+            items = attachSplit("", SplitInfo(10, mapOf(2L to 60.0)))
+        )
+        assertEquals(40.0, oldYou.myAmount)
+        assertTrue(PeopleMath.balances(listOf(oldYou)).isEmpty())
+    }
+
+    @Test
+    fun newFlagsSurviveTheItemsJsonRoundTrip() {
+        val one = parseSplit(
+            attachSplit("", SplitInfo(11, mapOf(2L to 10.0), noteOnly = true, oneRow = true, supersedes = 9L))
+        )!!
+        assertTrue(one.oneRow && one.noteOnly)
+        assertEquals(9L, one.supersedes)
+        val old = parseSplit(attachSplit("", SplitInfo(12, mapOf(2L to 10.0))))!!
+        assertFalse(old.oneRow)
+        assertFalse(old.noteOnly)
+        assertEquals(0L, old.supersedes)
     }
 }

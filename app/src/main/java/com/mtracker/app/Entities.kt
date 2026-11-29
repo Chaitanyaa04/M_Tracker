@@ -189,8 +189,14 @@ data class ChangeHistory(
     val changedAt: Long
 )
 
-/** What you actually spent: your share only. Split / paid-for-them amounts that others owe you are excluded. */
-val Txn.myAmount: Double get() = if (type == "EXPENSE") amount - owed else amount
+/**
+ * What you actually spent: your share only. One consolidated expense keeps the full bill in
+ * `amount` and the other shares in metadata; older splits used a row per person with `owed`.
+ */
+val Txn.myAmount: Double get() = if (type != "EXPENSE") amount else {
+    val sp = parseSplit(items)
+    if (sp?.oneRow == true && personId == 0L) amount - sp.shares.values.sum() else amount - owed
+}
 
 /** Effect on the money in your accounts (transfers net to zero overall). */
 fun Txn.accountDelta(): Double = when (type) {

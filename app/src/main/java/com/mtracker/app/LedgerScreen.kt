@@ -219,8 +219,11 @@ fun LedgerScreen(
             item(key = "g$date") {
                 Panel(Modifier.padding(horizontal = 16.dp)) {
                     list.forEachIndexed { i, t ->
-                        TxnRow(t, names, people, tripNames, onClick = { if (!t.type.startsWith("PERSON")) vm.edit(t) },
-                            onDelete = { onDelete(t) }, canDelete = !t.type.startsWith("PERSON"), divider = i < list.lastIndex)
+                        // Key by id so a held swipe state can never follow a different row after a save.
+                        key(t.id) {
+                            TxnRow(t, names, people, tripNames, onClick = { if (!t.type.startsWith("PERSON")) vm.edit(t) },
+                                onDelete = { onDelete(t) }, canDelete = !t.type.startsWith("PERSON"), divider = i < list.lastIndex)
+                        }
                     }
                 }
             }
@@ -309,6 +312,8 @@ fun TxnRow(
                 else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
             }
             val n = itemCount(t.items)
+            val oneRowSplit = if (t.type == "EXPENSE" && t.personId == 0L) parseSplit(t.items) else null
+            val splitWith = oneRowSplit?.shares?.keys?.mapNotNull { people[it] }?.joinToString(", ") ?: ""
             val sub = when {
                 t.type == "TRANSFER" -> "${names[t.accountId] ?: "?"} → ${t.toAccountId?.let { names[it] } ?: "?"}"
                 isPerson -> listOfNotNull(names[t.accountId], t.note.takeIf { it.isNotBlank() }).joinToString(" · ").ifBlank { "People" }
@@ -317,6 +322,10 @@ fun TxnRow(
                     if (t.routeFrom.isNotBlank()) "${t.routeFrom} → ${t.routeTo}" else null,
                     tripNames[t.tripId]?.let { "event: $it" },
                     if (n > 0) "$n items" else null,
+                    if (splitWith.isNotBlank()) {
+                        if (oneRowSplit?.noteOnly == true) "noted with $splitWith · no dues"
+                        else "split with $splitWith · you pay ${inr(t.myAmount)}"
+                    } else null,
                     who?.let { w ->
                         when {
                             splitGroupId(t.items) != 0L -> "split with $w · ${inr(t.owed)}"

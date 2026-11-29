@@ -5,16 +5,31 @@ import org.json.JSONObject
 import kotlin.isFinite
 
 /**
- * Custom split metadata lives inside the existing `items` JSON column, so old backups and
+ * Split metadata lives inside the existing `items` JSON column, so old backups and
  * installed databases keep working without a migration. Bill lines use "i"/"a"; this uses "s".
+ *
+ * oneRow marks the new model: one expense carries the whole bill and every share.
+ * noteOnly keeps people attached for memory without creating any debt.
+ * supersedes records an older group already folded into this row, so its recycled
+ * sibling rows can never be restored again and double-count money or balances.
+ * Old rows have none of these fields and stay on the original per-person-row model.
  */
-data class SplitInfo(val groupId: Long, val shares: Map<Long, Double>)
+data class SplitInfo(
+    val groupId: Long,
+    val shares: Map<Long, Double>,
+    val noteOnly: Boolean = false,
+    val oneRow: Boolean = false,
+    val supersedes: Long = 0L
+)
 
 fun parseSplit(json: String): SplitInfo? {
     return try {
         val s = JSONObject(json).optJSONObject("s") ?: return null
         val groupId = s.optLong("g", 0L)
         if (groupId == 0L) return null
+        val noteOnly = s.optBoolean("n", false)
+        val oneRow = s.optBoolean("o", false)
+        val supersedes = s.optLong("f", 0L)
         // One bad share must not hide the whole group: edit/delete still find every sibling row.
         val shares = buildMap<Long, Double> {
             s.optJSONArray("p")?.let { rows ->
@@ -26,7 +41,7 @@ fun parseSplit(json: String): SplitInfo? {
                 }
             }
         }
-        SplitInfo(groupId, shares)
+        SplitInfo(groupId, shares, noteOnly, oneRow, supersedes)
     } catch (_: Exception) {
         null
     }
@@ -49,7 +64,11 @@ fun attachSplit(json: String, split: SplitInfo?): String {
     if (split == null) o.remove("s") else {
         val rows = JSONArray()
         split.shares.toSortedMap().forEach { (id, amount) -> rows.put(JSONArray().put(id).put(amount)) }
-        o.put("s", JSONObject().put("g", split.groupId).put("p", rows))
+        val node = JSONObject().put("g", split.groupId).put("p", rows)
+        if (split.noteOnly) node.put("n", true)   // absent on old data, so it stays a normal split
+        if (split.oneRow) node.put("o", true)     // absent on old data, so old rows keep their own maths
+        if (split.supersedes != 0L) node.put("f", split.supersedes)
+        o.put("s", node)
     }
     return if (o.length() == 0) "" else o.toString()
 }

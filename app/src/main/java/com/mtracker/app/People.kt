@@ -224,7 +224,11 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
     } else {
         val b = bal[person.id] ?: 0.0
-        val mine = txns.filter { it.personId == person.id }
+        // One-row splits keep the person in metadata instead of a separate transaction row.
+        val mine = txns.filter { t ->
+            val sp = if (t.type == "EXPENSE" && t.personId == 0L) parseSplit(t.items) else null
+            t.personId == person.id || (sp?.oneRow == true && sp.shares.containsKey(person.id))
+        }
         LazyColumn(modifier.fillMaxSize()) {
             item {
                 Column(Modifier.padding(24.dp, 4.dp, 24.dp, 16.dp)) {
@@ -269,7 +273,11 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                             "PERSON_ADJ" -> "Borrowed"
                             else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
                         }
+                        val sp = if (t.personId == 0L && t.type == "EXPENSE") parseSplit(t.items) else null
+                        val share = if (sp?.oneRow == true) sp.shares[person.id] ?: 0.0 else t.owed
                         val sub = dayLabel(t.date) + when {
+                            t.type == "EXPENSE" && sp?.oneRow == true && sp.noteOnly -> " · noted only (${inr(t.amount)}) · no dues"
+                            t.type == "EXPENSE" && sp?.oneRow == true -> " · bill ${inr(t.amount)} · share ${inr(share)}"
                             t.type == "EXPENSE" && splitGroupId(t.items) != 0L -> " · share ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed >= t.amount - 0.005 && t.owed > 0 -> " · you covered ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed > 0 -> " · bill ${inr(t.amount)} split"
@@ -287,7 +295,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 Text(sub, color = L.muted, fontSize = 12.sp, maxLines = 2)
                             }
                             Spacer(Modifier.width(10.dp))
-                            if (t.owed != 0.0) Num(m((if (t.owed > 0) "+" else "−") + inr(t.owed)), size = 15.sp, color = if (t.owed > 0) L.green else L.red)
+                            if (share != 0.0) Num(m((if (share > 0) "+" else "−") + inr(share)), size = 15.sp, color = if (share > 0) L.green else L.red)
                             else Num("—", size = 15.sp, color = L.muted)
                         }
                         if (i < mine.lastIndex) Hairline(Modifier.padding(start = 72.dp))

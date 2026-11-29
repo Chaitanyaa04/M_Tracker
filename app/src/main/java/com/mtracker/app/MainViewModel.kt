@@ -58,6 +58,7 @@ data class Draft(
     val owed: Double = 0.0,
     val splitGroupId: Long = 0,
     val splitShares: Map<Long, Double> = emptyMap(),
+    val splitNoteOnly: Boolean = false,
     val splitRows: List<Txn> = emptyList(),
     val tripId: Long = 0,
     val createdAt: Long = 0,
@@ -216,7 +217,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             routeFrom = t.routeFrom, routeTo = t.routeTo, items = t.items, personId = t.personId, owed = t.owed,
             // A new internal group id keeps edited rows distinct from their old Recycle Bin copies.
             splitGroupId = freshSplitGroupId(),
-            splitShares = info?.shares ?: emptyMap(), splitRows = rows,
+            splitShares = info?.shares ?: emptyMap(), splitNoteOnly = info?.noteOnly ?: false, splitRows = rows,
             tripId = t.tripId, createdAt = t.createdAt, original = t
         )
     }
@@ -258,8 +259,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun restore(t: Txn) = viewModelScope.launch { repo.restore(t) }
-    fun restoreRows(rows: List<Txn>) = viewModelScope.launch { repo.restoreRows(rows) }
-    fun restoreDeleted(item: DeletedTxn) = viewModelScope.launch { repo.restoreDeleted(item) }
+    fun restoreRows(rows: List<Txn>, onResult: (Int) -> Unit = {}) = viewModelScope.launch {
+        onResult(repo.restoreRows(rows))
+    }
+    fun restoreDeleted(item: DeletedTxn, onResult: (Int) -> Unit = {}) = viewModelScope.launch {
+        onResult(repo.restoreDeleted(item))
+    }
     fun deleteDeletedForever(id: Long) = viewModelScope.launch { repo.deleteDeletedForever(id) }
     fun restoreDefaultHeads() = viewModelScope.launch {
         repo.seedDefaultHeads(); prefs.setDefaultHeadsSeededV6(true)

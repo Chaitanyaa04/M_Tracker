@@ -155,9 +155,13 @@ fun InfoTip(text: String, modifier: Modifier = Modifier) {
 
 /** Heading plus an optional info button, one compact line. */
 @Composable
-fun CapInfo(label: String, info: String?, modifier: Modifier = Modifier, color: Color = L.text) {
+fun CapInfo(
+    label: String, info: String?, modifier: Modifier = Modifier,
+    color: Color = L.text, required: Boolean = false
+) {
     Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Cap(label, color = color)
+        if (required) Text("*", color = L.red, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
         if (info != null) InfoTip(info)
     }
 }

@@ -715,8 +715,15 @@ private fun RecycleBinPage(
                     Cap(if (isSplit) "Restore split" else "Restore",
                         Modifier.clickable {
                             onConfirm(if (isSplit) "Restore split" else "Restore transaction") {
-                                vm.restoreDeleted(d)
-                                onMsg(if (isSplit) "Split restored" else "Transaction restored")
+                                vm.restoreDeleted(d) { restored ->
+                                    onMsg(
+                                        when {
+                                            restored == 0 -> "Already saved as one entry · old rows removed"
+                                            isSplit -> "Split restored"
+                                            else -> "Transaction restored"
+                                        }
+                                    )
+                                }
                             }
                         }.padding(8.dp), color = L.green)
                     Cap(if (isSplit) "Delete split" else "Delete",

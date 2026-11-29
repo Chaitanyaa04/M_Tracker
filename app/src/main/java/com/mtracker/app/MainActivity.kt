@@ -267,11 +267,14 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
         vm.delete(
             tx,
             onDeleted = { rows ->
-                scope.launch {
+                // A stale swipe callback can arrive after a save/edit. Only report real deletions.
+                if (rows.isNotEmpty()) scope.launch {
                     snackbar.currentSnackbarData?.dismiss()
                     val label = if (rows.size > 1) "Split deleted (${rows.size} entries)" else "Transaction deleted"
                     val r = snackbar.showSnackbar(label, "Undo", duration = SnackbarDuration.Short)
-                    if (r == SnackbarResult.ActionPerformed) vm.restoreRows(rows)
+                    if (r == SnackbarResult.ActionPerformed) vm.restoreRows(rows) { restored ->
+                        if (restored == 0) scope.launch { snackbar.showSnackbar("Already saved as one entry") }
+                    }
                 }
             },
             onError = { msg -> scope.launch { snackbar.showSnackbar(msg) } }
@@ -361,6 +364,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                     heads = heads, initialKind = kind, selected = null, usage = usage,
                     showKindSwitch = true,
                     label = "New entry", hint = "Choose a type. Heads follow it; transfer skips heads.",
+                    autoFocusSearch = false,
                     onPick = { name, k -> vm.pickHead(name, k) },
                     onCreate = { n, k, ic -> vm.addHead(n, k, ic, done = { vm.pickHead(n, k) }) },
                     onTransfer = { vm.newDraft("TRANSFER") },

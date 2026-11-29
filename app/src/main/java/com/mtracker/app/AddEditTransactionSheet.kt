@@ -28,8 +28,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -38,7 +36,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.Instant
@@ -52,11 +49,14 @@ data class LineItem(val name: String = "", val price: String = "")
 /** sign: -1 = discount, +1 = extra charge (tax, delivery…). amount may be "10%" for discounts. */
 data class Adj(val label: String = "", val amount: String = "", val sign: Int = -1)
 
+/** Three clear choices: no one involved, memory only, or real dues. */
+enum class ForMode { ME, NOTE, OWES }
+
 /** A calm summary of who this expense is for. Selection is colour and shape, never a tick. */
 @Composable
 private fun ForSummaryRow(
     people: List<Person>, selected: Set<Long>, groups: List<OccasionGroup>, groupFilter: Long,
-    trips: List<Trip>, tripId: Long, yourShare: Double, onClick: () -> Unit
+    trips: List<Trip>, tripId: Long, yourShare: Double, noteOnly: Boolean, onClick: () -> Unit
 ) {
     val names = people.filter { it.id in selected }.map { it.name }
     val title = when {
@@ -67,7 +67,7 @@ private fun ForSummaryRow(
     val context = buildList {
         if (groupFilter != 0L) add(groups.firstOrNull { it.id == groupFilter }?.name ?: "Group")
         if (tripId != 0L) add("Event · " + (trips.firstOrNull { it.id == tripId }?.name ?: "Linked"))
-        if (selected.isNotEmpty()) add("You pay ${inr(yourShare.coerceAtLeast(0.0))}")
+        if (selected.isNotEmpty()) add(if (noteOnly) "Noted only · no dues" else "You pay ${inr(yourShare.coerceAtLeast(0.0))}")
     }.joinToString(" · ").ifBlank { "Tap to split with someone" }
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -95,7 +95,9 @@ private fun ForSummaryRow(
 }
 
 @Composable
-private fun ForPersonRow(name: String, photo: String, share: Double, selected: Boolean, onClick: () -> Unit) {
+private fun ForPersonRow(
+    name: String, photo: String, share: Double, selected: Boolean, noteOnly: Boolean, onClick: () -> Unit
+) {
     val shape = RoundedCornerShape(14.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).clickable(onClick = onClick)
@@ -109,7 +111,7 @@ private fun ForPersonRow(name: String, photo: String, share: Double, selected: B
         Column(Modifier.weight(1f)) {
             Text(name, color = L.text, fontSize = 15.sp, maxLines = 1)
             Text(
-                if (selected) "Owes ${inr(share)}" else "Tap to include",
+                if (!selected) "Tap to include" else if (noteOnly) "Noted · no dues" else "Owes ${inr(share)}",
                 color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 1
             )
         }
@@ -129,15 +131,17 @@ private fun ForPersonRow(name: String, photo: String, share: Double, selected: B
 @Composable
 fun ForSheet(
     people: List<Person>, groups: List<OccasionGroup>, groupMembers: List<GroupMember>, trips: List<Trip>,
-    selected: Set<Long>, groupFilter: Long, tripId: Long, total: Double, yourShare: Double,
+    selected: Set<Long>, mode: ForMode, groupFilter: Long, tripId: Long, total: Double, yourShare: Double,
     shareOf: (Long) -> Double,
-    onToggle: (Long) -> Unit, onJustMe: () -> Unit, onGroup: (Long) -> Unit,
-    onTrip: (Long) -> Unit, onAddPerson: () -> Unit, onDismiss: () -> Unit
+    onToggle: (Long) -> Unit, onJustMe: () -> Unit, onNoteOnly: () -> Unit, onWithPeople: () -> Unit,
+    onGroup: (Long) -> Unit, onTrip: (Long) -> Unit, onAddPerson: () -> Unit, onDismiss: () -> Unit
 ) {
     val shownPeople = if (groupFilter == 0L) people else
         (people.filter { p -> groupMembers.any { m -> m.groupId == groupFilter && m.personId == p.id } }
             + people.filter { it.id in selected }).distinctBy { it.id }
-    val justMe = selected.isEmpty()
+    val justMe = mode == ForMode.ME
+    val noteOnly = mode == ForMode.NOTE
+    val owes = mode == ForMode.OWES
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -165,20 +169,35 @@ fun ForSheet(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(L.bg)
                         .border(1.dp, L.border, RoundedCornerShape(13.dp)).padding(4.dp)
                 ) {
-                    val justMeTab = Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                        .clickable { if (!justMe) onJustMe() }
-                        .padding(vertical = 11.dp)
-                    Box(justMeTab.background(if (justMe) L.accent else Color.Transparent), contentAlignment = Alignment.Center) {
-                        Text("Just me", color = if (justMe) L.onAccent else L.text, fontSize = 14.sp)
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                            .background(if (justMe) L.accent else Color.Transparent)
+                            .clickable(enabled = !justMe) { onJustMe() }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Me", color = if (justMe) L.onAccent else L.text, fontSize = 12.sp)
                     }
-                    val withPeople = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).padding(vertical = 11.dp)
-                    Box(withPeople.background(if (!justMe) L.accent else Color.Transparent), contentAlignment = Alignment.Center) {
-                        Text("With people", color = if (!justMe) L.onAccent else L.text, fontSize = 14.sp)
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                            .background(if (noteOnly) L.accent else Color.Transparent)
+                            .clickable(enabled = !noteOnly) { onNoteOnly() }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Note", color = if (noteOnly) L.onAccent else L.text, fontSize = 12.sp)
+                    }
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                            .background(if (owes) L.accent else Color.Transparent)
+                            .clickable(enabled = !owes) { onWithPeople() }.padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Owe", color = if (owes) L.onAccent else L.text, fontSize = 12.sp)
                     }
                 }
 
                 if (selected.isNotEmpty()) Num(
-                    "Bill ${inr(total)} · you pay ${inr(yourShare.coerceAtLeast(0.0))}",
+                    if (noteOnly) "Bill ${inr(total)} · noted only, nobody owes you"
+                    else "Bill ${inr(total)} · you pay ${inr(yourShare.coerceAtLeast(0.0))}",
                     size = 13.sp, color = L.muted
                 )
 
@@ -211,7 +230,7 @@ fun ForSheet(
                     shownPeople.forEach { p ->
                         ForPersonRow(
                             name = p.name, photo = p.photoUri, share = shareOf(p.id),
-                            selected = p.id in selected, onClick = { onToggle(p.id) }
+                            selected = p.id in selected, noteOnly = noteOnly, onClick = { onToggle(p.id) }
                         )
                     }
                 }
@@ -230,7 +249,15 @@ fun ForSheet(
                         .clickable(onClick = onDismiss).padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(if (justMe) "Done" else "Done · ${selected.size}", color = L.onAccent, fontSize = 14.sp)
+                    Text(
+                        when {
+                            justMe -> "Done"
+                            selected.isEmpty() -> "Done · just me"
+                            noteOnly -> "Done · note ${selected.size}"
+                            else -> "Done · ${selected.size}"
+                        },
+                        color = L.onAccent, fontSize = 14.sp
+                    )
                 }
             }
         }
@@ -402,11 +429,23 @@ fun AddEditTransactionSheet(
     var routeTo by remember { mutableStateOf(d.routeTo) }
     var editingTo by remember { mutableStateOf(false) }
     val livePeople = people.map { it.id }.toSet()
+    // Old zero-owed person rows were "noted with" entries; keep that meaning when they are edited.
+    val legacyNoteOnly = d.type == "EXPENSE" && d.personId != 0L && d.owed <= 0.0 && parseSplit(d.items) == null
     val initialShares = d.splitShares.ifEmpty {
-        if (d.personId != 0L && d.owed > 0 && d.personId in livePeople) mapOf(d.personId to d.owed) else emptyMap()
+        if (d.personId != 0L && d.personId in livePeople) mapOf(d.personId to d.owed.coerceAtLeast(0.0)) else emptyMap()
     }.filterKeys { it == 0L || it in livePeople }   // removed people never come back from old metadata
     var peopleSel by remember { mutableStateOf(initialShares.keys.filter { it != 0L }.toSet()) }
     var shares by remember { mutableStateOf(initialShares.mapValues { fmtAmt(it.value) }) }
+    var forMode by remember {
+        mutableStateOf(
+            when {
+                peopleSel.isEmpty() -> ForMode.ME
+                d.splitNoteOnly || legacyNoteOnly -> ForMode.NOTE
+                else -> ForMode.OWES
+            }
+        )
+    }
+    val noteOnly = forMode == ForMode.NOTE
     var tripId by remember { mutableLongStateOf(d.tripId) }
     var addingPerson by remember { mutableStateOf(false) }
     val parsed = remember { if (d.items.isNotBlank()) parseItems(d.items) else emptyList<LineItem>() to emptyList<Adj>() }
@@ -423,15 +462,14 @@ fun AddEditTransactionSheet(
     var catTouched by remember { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
     var accTouched by remember { mutableStateOf(!isNew || d.pendingId != 0L) }
     val zone = ZoneId.systemDefault()
-    val focus = remember { FocusRequester() }
 
     // Keep an already-selected archived account visible while editing an old transaction,
     // so saving a note never silently moves money to a different account.
     val activeAccounts = accounts.filter { !it.archived || it.id == accId || it.id == toId }
     LaunchedEffect(activeAccounts) { if (accId == 0L && activeAccounts.isNotEmpty()) accId = activeAccounts.first().id }
     LaunchedEffect(Unit) {
+        // No forced keyboard: the + flow opens calmly and the amount is tapped only when wanted.
         if (isNew && d.merchant.isNotBlank()) lookup(d.merchant)?.let { if (it.type == type) { category = it.category; if (tag.isBlank()) tag = it.tag } }
-        if (isNew && d.amount.isBlank()) { delay(300); runCatching { focus.requestFocus() } }   // opens the normal number pad
     }
     val kind = if (type == "INCOME") "INCOME" else "EXPENSE"
     val headNames = heads.filter { it.kind == kind }.map { it.name }
@@ -441,7 +479,10 @@ fun AddEditTransactionSheet(
             compareByDescending<String> { usage["$kind|$it"] ?: 0 }.thenBy { order.indexOf(it).let { i -> if (i < 0) 999 else i } }
         )
     }
-    val quick = baseQuick.take(4)   // most used stays in its normal place; the picked head is shown in the label
+    // Keep the chosen head visible and highlighted; only replace a quick head when needed.
+    val quick = if (category.isNotBlank() && category !in baseQuick.take(4)) {
+        (listOf(category) + baseQuick.take(3)).distinct()
+    } else baseQuick.take(4)
     fun accLabel(a: Account) = if (a.archived) "${a.name} (archived)" else a.name
     val accOptions = activeAccounts.map { accLabel(it) to it.id }
     val accName = { id: Long -> activeAccounts.firstOrNull { it.id == id }?.let { a -> accLabel(a) } ?: "Select" }
@@ -460,10 +501,10 @@ fun AddEditTransactionSheet(
     }
     // A cleared field means zero; a missing field means "not chosen yet" and still gets the equal share.
     fun shareOf(id: Long): Double = shares[id]?.let { it.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0 } ?: equalShare
-    // Round each share before summing, so the You row makes the ledger rows add up exactly.
-    val othersTotal = peopleSel.sumOf { round2(shareOf(it)) }
+    // One expense row now holds the whole bill; shares below are only for memory and balances.
+    val othersTotal = if (noteOnly) 0.0 else peopleSel.sumOf { round2(shareOf(it)) }
     val yourShare = round2(baseTotal - othersTotal)
-    val splitError = if (peopleSel.isNotEmpty() && yourShare < 0.0) "Shares add up to more than the bill." else ""
+    val splitError = if (!noteOnly && peopleSel.isNotEmpty() && yourShare < 0.0) "Shares add up to more than the bill." else ""
     // The ViewModel always supplies a collision-checked id; never derive one from the clock here.
     val groupId = d.splitGroupId
     val signColor = when (type) { "EXPENSE" -> L.red; "INCOME" -> L.green; else -> L.muted }
@@ -473,15 +514,21 @@ fun AddEditTransactionSheet(
         merchant = t.merchant; note = t.note; amount = fmtAmt(t.amount); category = t.category
         accId = t.accountId; tag = t.tag; catTouched = true; accTouched = true
         exclude = t.excludeFromBudget; tripId = t.tripId
+        val sp = parseSplit(t.items)
         val bill = parseItems(t.items)
         items.clear(); items.addAll(bill.first.ifEmpty { listOf(LineItem(), LineItem()) })
         adjs.clear(); adjs.addAll(bill.second)
         itemized = bill.first.isNotEmpty()
-        val sp = parseSplit(t.items)
-        val oldShares = (sp?.shares ?: if (t.personId != 0L && t.owed > 0) mapOf(t.personId to t.owed) else emptyMap())
+        val oldShares = (sp?.shares ?: if (t.personId != 0L && t.personId in livePeople)
+            mapOf(t.personId to t.owed.coerceAtLeast(0.0)) else emptyMap())
             .filterKeys { it == 0L || it in livePeople }
         peopleSel = oldShares.keys.filter { it != 0L }.toSet()
         shares = oldShares.mapValues { fmtAmt(it.value) }
+        forMode = when {
+            peopleSel.isEmpty() -> ForMode.ME
+            sp?.noteOnly == true || (sp == null && t.type == "EXPENSE" && t.personId != 0L && t.owed <= 0.0) -> ForMode.NOTE
+            else -> ForMode.OWES
+        }
     }
     fun onMerchant(s: String) {
         merchant = s
@@ -554,7 +601,7 @@ fun AddEditTransactionSheet(
                         textStyle = TextStyle(color = L.text, fontSize = 44.sp, fontWeight = FontWeight.Light, fontFeatureSettings = "tnum"),
                         cursorBrush = SolidColor(L.text),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
-                        modifier = Modifier.weight(1f).focusRequester(focus),
+                        modifier = Modifier.weight(1f),
                         decorationBox = { inner -> Box { if (amount.isEmpty()) Text("0", color = L.muted.copy(alpha = 0.5f), fontSize = 44.sp, fontWeight = FontWeight.Light); inner() } }
                     )
                 }
@@ -581,7 +628,7 @@ fun AddEditTransactionSheet(
             if (type != "TRANSFER") {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                        CapInfo("Head *", "Required. A head groups this entry. ... opens all heads.", color = L.text)
+                        CapInfo("Head", "Required. A head groups this entry. ... opens all heads.", color = L.text, required = true)
                         Cap(category.ifBlank { "Pick one" }, color = if (category.isBlank()) L.red else L.text)
                     }
                     HeadStrip(quick, category, onPick = { category = it; catTouched = true }, onMore = { showHeads = true })
@@ -640,13 +687,24 @@ fun AddEditTransactionSheet(
                     // One clear summary opens a focused chooser. No check marks, no crowded tiles.
                     if (type == "EXPENSE") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CapInfo("For", "Choose who shares this expense.", color = L.text)
+                            val forHint = when (forMode) {
+                                ForMode.ME -> "No one else is involved."
+                                ForMode.NOTE -> "Remember who was there. No dues are created."
+                                ForMode.OWES -> "Choose who shares this expense."
+                            }
+                            CapInfo("For", forHint, color = L.text)
                             ForSummaryRow(
                                 people = people, selected = peopleSel, groups = groups,
                                 groupFilter = groupFilter, trips = trips, tripId = tripId,
-                                yourShare = yourShare, onClick = { showFor = true }
+                                yourShare = yourShare, noteOnly = noteOnly, onClick = { showFor = true }
                             )
-                            if (peopleSel.isNotEmpty()) {
+                            if (peopleSel.isNotEmpty() && noteOnly) {
+                                CapInfo("Noted with", "Attached for your memory only. Nobody owes you.", color = L.text)
+                                Text(
+                                    people.filter { it.id in peopleSel }.joinToString(", ") { it.name },
+                                    color = L.accent, fontSize = 14.sp
+                                )
+                            } else if (peopleSel.isNotEmpty()) {
                                 CapInfo("Shares", "What each person owes. 0 is allowed. Your share is the rest.", color = L.text)
                                 peopleSel.forEach { id ->
                                     val p = people.firstOrNull { it.id == id }
@@ -730,30 +788,37 @@ fun AddEditTransactionSheet(
                     splitError.isNotBlank() -> error = splitError
                     else -> {
                         val splitOn = type == "EXPENSE" && peopleSel.isNotEmpty()
-                        val exact = peopleSel.associateWith { round2(shareOf(it)) }
+                        // Note-only keeps the people but deliberately stores zero dues.
+                        val exact = peopleSel.associateWith { if (noteOnly) 0.0 else round2(shareOf(it)) }
+                        // If this edit folds an old multi-row split into one row, remember that group
+                        // so its recycled siblings can never be restored on top of the new row.
+                        val previousGroupId = d.splitRows.firstOrNull()?.let { old ->
+                            parseSplit(old.items)?.supersedes?.takeIf { it != 0L } ?: splitGroupId(old.items)
+                        } ?: 0L
                         val packed = attachSplit(
                             if (itemized && type == "EXPENSE") itemsJson(items, adjs, subtotal) else "",
-                            if (splitOn) SplitInfo(groupId, exact) else null
+                            if (splitOn) SplitInfo(
+                                groupId, exact, noteOnly = noteOnly, oneRow = true,
+                                supersedes = previousGroupId
+                            ) else null
                         )
-                        fun oldId(pid: Long): Long = d.splitRows.firstOrNull { it.personId == pid }?.id
-                            ?: if (d.splitRows.isEmpty() && pid == d.personId) d.id else 0L
-                        fun row(pid: Long, amount: Double) = Txn(
-                            id = oldId(pid), type = type, amount = round2(amount),
+                        // One bill, one ledger row. Editing an old multi-row split reuses its "you" row
+                        // when there is one; the obsolete siblings are retired by the caller.
+                        val keepId = d.splitRows.firstOrNull { it.personId == 0L }?.id
+                            ?: if (d.splitRows.isEmpty()) d.id else 0L
+                        val row = Txn(
+                            id = keepId, type = type, amount = round2(v),
                             merchant = merchant.trim(), note = note.trim(), date = date,
                             category = if (type == "TRANSFER") "Transfer" else category,
                             accountId = accId, toAccountId = if (type == "TRANSFER") toId else null,
                             tag = tag.trim(), excludeFromBudget = exclude && type == "EXPENSE",
-                            personId = pid, owed = if (pid == 0L) 0.0 else round2(amount),
+                            personId = 0L, owed = 0.0,
                             routeFrom = if (showTrip) routeFrom.trim() else "", routeTo = if (showTrip) routeTo.trim() else "",
                             items = packed, tripId = if (type == "TRANSFER") 0L else tripId,
                             createdAt = d.createdAt
                         )
-                        val rows = buildList {
-                            if (splitOn) exact.forEach { (pid, amount) -> add(row(pid, amount)) }
-                            if (!splitOn || yourShare > 0.0) add(row(0L, if (splitOn) yourShare else v))
-                        }
                         // Repeating rows are single-row templates; never turn a split into one row later.
-                        onSave(rows, if (isNew && !splitOn) repeat else "NEVER")
+                        onSave(listOf(row), if (isNew && !splitOn) repeat else "NEVER")
                     }
                 }
             }, Modifier.fillMaxWidth())
@@ -768,7 +833,10 @@ fun AddEditTransactionSheet(
             text = { Field("Name", nm, { nm = it.take(100) }) },
             confirmButton = {
                 TextButton({
-                    if (nm.isNotBlank()) onAddPerson(nm.trim()) { id -> peopleSel = peopleSel + id }
+                    if (nm.isNotBlank()) onAddPerson(nm.trim()) { id ->
+                        peopleSel = peopleSel + id
+                        if (forMode == ForMode.ME) forMode = ForMode.OWES
+                    }
                     addingPerson = false
                     showFor = false
                 }) { Text("Add") }
@@ -779,18 +847,32 @@ fun AddEditTransactionSheet(
 
     if (showFor && type == "EXPENSE") ForSheet(
         people = people, groups = groups, groupMembers = groupMembers, trips = trips,
-        selected = peopleSel, groupFilter = groupFilter, tripId = tripId,
+        selected = peopleSel, mode = forMode, groupFilter = groupFilter, tripId = tripId,
         total = baseTotal, yourShare = yourShare, shareOf = { id -> shareOf(id) },
-        onToggle = { id -> peopleSel = if (id in peopleSel) peopleSel - id else peopleSel + id },
-        onJustMe = { peopleSel = emptySet(); groupFilter = 0L },
+        onToggle = { id ->
+            if (id in peopleSel) {
+                peopleSel = peopleSel - id
+                if (peopleSel.isEmpty()) forMode = ForMode.ME
+            } else {
+                peopleSel = peopleSel + id
+                if (forMode == ForMode.ME) forMode = ForMode.OWES
+            }
+        },
+        onJustMe = { forMode = ForMode.ME; peopleSel = emptySet(); shares = emptyMap(); groupFilter = 0L },
+        onNoteOnly = { forMode = ForMode.NOTE },
+        onWithPeople = { forMode = ForMode.OWES },
         onGroup = { groupFilter = it },
         onTrip = { tripId = it },
         onAddPerson = { addingPerson = true },
-        onDismiss = { showFor = false }
+        onDismiss = {
+            if (peopleSel.isEmpty()) forMode = ForMode.ME
+            showFor = false
+        }
     )
 
     if (showHeads) HeadsSheet(
         heads = heads, initialKind = kind, selected = category, usage = usage, showKindSwitch = false,
+        autoFocusSearch = false,
         onPick = { n, _ -> category = n; catTouched = true; showHeads = false },
         onCreate = { n, k, ic -> onAddHead(n, k, ic); category = n; catTouched = true; showHeads = false },
         onDismiss = { showHeads = false }
