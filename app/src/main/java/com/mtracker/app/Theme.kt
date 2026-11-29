@@ -253,7 +253,7 @@ fun SegmentedChoice(
     }
 }
 
-/** Even splits the month; Adjusted re-spreads what is left after overspend. */
+/** Even gives the same cap each day; Adjusted re-spreads unspent budget over the days left. */
 @Composable
 fun DailyModeToggle(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
     SegmentedChoice(

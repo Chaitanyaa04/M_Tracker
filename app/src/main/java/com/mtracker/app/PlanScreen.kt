@@ -32,6 +32,7 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val budgets by vm.budgets.collectAsState()
     val heads by vm.visibleCategories.collectAsState()
     val usage by vm.usage.collectAsState()
+    val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
     var edit by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     val start = monthStart()
@@ -49,8 +50,6 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     LazyColumn(modifier.fillMaxSize()) {
         stickyHeader(key = "summary") {
             BudgetHero(
-                label = "Counted this month",
-                help = "All expenses count here. Overall is the sum of your head caps; caps reset on the 1st.",
                 spent = total,
                 title = "Monthly limit",
                 cap = overallCap,
@@ -71,14 +70,31 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
 
     edit?.let { key ->
         var v by remember(key) { mutableStateOf(caps[key]?.let { fmtAmt(it) } ?: "") }
+        var trackDaily by remember(key) { mutableStateOf(!monthlyOnly.contains(key)) }
         AlertDialog(
             onDismissRequest = { edit = null }, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
             title = { Cap("Monthly cap · $key", color = L.text) },
-            text = { Field("Amount (INR)", v, { v = it }, kb = KeyboardType.Decimal) },
-            confirmButton = { TextButton({ vm.setBudget(key, v.toDoubleOrNull() ?: 0.0); edit = null }) { Text("Save") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Field("Amount (INR)", v, { v = it }, kb = KeyboardType.Decimal)
+                    CapInfo("Daily tracking", "Off means no daily limit or warning for this head.", color = L.text)
+                    SwitchRow("Track daily", trackDaily) { trackDaily = it }
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    vm.prefs.setMonthlyOnlyHead(key, !trackDaily)
+                    vm.setBudget(key, v.toDoubleOrNull() ?: 0.0)
+                    edit = null
+                }) { Text("Save") }
+            },
             dismissButton = {
                 Row {
-                    TextButton({ vm.setBudget(key, 0.0); edit = null }) { Text("Clear") }
+                    TextButton({
+                        vm.setBudget(key, 0.0)
+                        vm.prefs.setMonthlyOnlyHead(key, false)
+                        edit = null
+                    }) { Text("Clear") }
                     TextButton({ edit = null }) { Text("Cancel") }
                 }
             }
@@ -126,33 +142,25 @@ fun BudgetRow(
     }
 }
 
-/** One pinned summary: the big number and the highlighted limit are never shown twice. */
+/** One pinned summary: the tinted card is the only place the amount is shown. */
 @Composable
 fun BudgetHero(
-    label: String, help: String, spent: Double, title: String, cap: Double?,
-    detail: String, monthDetail: String? = null, note: String? = null,
-    toggleLabel: String? = null, adjusted: Boolean = false, onToggle: ((Boolean) -> Unit)? = null
+    spent: Double, title: String, cap: Double?, detail: String,
+    monthDetail: String? = null, toggleLabel: String? = null,
+    adjusted: Boolean = false, onToggle: ((Boolean) -> Unit)? = null
 ) {
     Column(
         Modifier.fillMaxWidth().background(L.bg)
             .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 8.dp)
     ) {
-        CapInfo(label, help, color = L.text)
-        Spacer(Modifier.height(6.dp))
-        Num(inr(spent), size = 42.sp, weight = FontWeight.Light)
-        if (note != null) {
-            Spacer(Modifier.height(4.dp))
-            Text(note, color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
-        }
         if (toggleLabel != null && onToggle != null) {
-            Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(toggleLabel, Modifier.weight(1f), color = L.muted, fontSize = 12.sp)
                 Spacer(Modifier.width(8.dp))
                 DailyModeToggle(adjusted, onToggle)
             }
+            Spacer(Modifier.height(8.dp))
         }
-        Spacer(Modifier.height(8.dp))
         OverallBudgetCard(title, spent, cap, detail, monthDetail, modifier = Modifier)
         Hairline(Modifier.padding(top = 10.dp))
     }
@@ -240,6 +248,7 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val heads by vm.visibleCategories.collectAsState()
     val usage by vm.usage.collectAsState()
     val adjusted by vm.prefs.adjustedDaily.collectAsState()
+    val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
     var edit by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     val t0 = today()
@@ -257,15 +266,18 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     // Overall is derived: one head cap plus whatever the monthly plan gives each other head.
     val monthlyCaps = budgets.filter { !it.name.startsWith(DAY_PREFIX) && it.name != OVERALL }
         .associate { it.name to it.amount }
+    val trackedMonthlyCaps = monthlyCaps.filterKeys { !monthlyOnly.contains(it) }
+    val monthlyOnlyCaps = monthlyCaps.filterKeys(monthlyOnly::contains)
     val now = LocalDate.now()
     val daysInMonth = now.lengthOfMonth()
     val daysLeft = daysInMonth - now.dayOfMonth + 1
     fun evenFor(key: String): Double? =
-        caps[key] ?: monthlyCaps[key]?.let { BudgetMath.even(it, daysInMonth) }
+        caps[key] ?: trackedMonthlyCaps[key]?.let { BudgetMath.even(it, daysInMonth) }
     fun adjustedFor(key: String): Double? =
-        caps[key] ?: monthlyCaps[key]?.let { BudgetMath.adjusted(it, beforeByHead[key] ?: 0.0, daysLeft) }
-    fun capFor(key: String): Double? = if (adjusted) adjustedFor(key) else evenFor(key)
-    val capHeads = (caps.keys + monthlyCaps.keys).distinct()
+        caps[key] ?: trackedMonthlyCaps[key]?.let { BudgetMath.adjusted(it, beforeByHead[key] ?: 0.0, daysLeft) }
+    fun capFor(key: String): Double? =
+        if (monthlyOnly.contains(key)) null else if (adjusted) adjustedFor(key) else evenFor(key)
+    val capHeads = (caps.keys + trackedMonthlyCaps.keys).filterNot(monthlyOnly::contains).distinct()
     val limit = capHeads.mapNotNull { capFor(it) }.sum().takeIf { capHeads.isNotEmpty() }?.coerceAtLeast(0.0)
     val limitDetail = if (capHeads.isEmpty()) "Add a cap for a head"
     else "Built from ${capHeads.size} head cap${if (capHeads.size == 1) "" else "s"}"
@@ -274,38 +286,34 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         val left = maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0))
         val even = BudgetMath.even(cap, daysInMonth)
         val adjustedNow = BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
-        return if (adjusted) "Even ${inr(even)} · ${inr(left)} left"
-        else "Adjusted ${inr(adjustedNow)} · ${inr(left)} left"
+        return if (adjusted) "Adjusted ${inr(adjustedNow)} · ${inr(left)} remaining"
+        else "Even ${inr(even)} · ${inr(left)} remaining"
     }
     fun overallDetail(): String? {
-        if (monthlyCaps.isEmpty()) return null
-        val left = monthlyCaps.entries.sumOf { (key, cap) -> maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0)) }
-        val even = monthlyCaps.values.sumOf { BudgetMath.even(it, daysInMonth) }
-        val adjustedNow = monthlyCaps.entries.sumOf { (key, cap) ->
+        if (trackedMonthlyCaps.isEmpty()) return null
+        val left = trackedMonthlyCaps.entries.sumOf { (key, cap) -> maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0)) }
+        val even = trackedMonthlyCaps.values.sumOf { BudgetMath.even(it, daysInMonth) }
+        val adjustedNow = trackedMonthlyCaps.entries.sumOf { (key, cap) ->
             BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
         }
-        return if (adjusted) "Even ${inr(even)} · ${inr(left)} left"
-        else "Adjusted ${inr(adjustedNow)} · ${inr(left)} left"
+        return if (adjusted) "Adjusted ${inr(adjustedNow)} · ${inr(left)} remaining"
+        else "Even ${inr(even)} · ${inr(left)} remaining"
     }
     val rows = (byHead.keys + caps.keys + monthlyCaps.keys).distinct()
+        .filterNot(monthlyOnly::contains)
         .sortedWith(compareByDescending<String> { caps.containsKey(it) || monthlyCaps.containsKey(it) }.thenByDescending { byHead[it] ?: 0.0 })
+    val monthlyRows = (monthlyOnlyCaps.keys + byHeadMonth.keys.filter(monthlyOnly::contains)).distinct()
+        .sortedByDescending { byHeadMonth[it] ?: 0.0 }
 
     LazyColumn(modifier.fillMaxSize()) {
         stickyHeader(key = "summary") {
             BudgetHero(
-                label = "Spent today",
-                help = "Daily limits come from your head caps and the days left this month.",
                 spent = total,
                 title = "Daily limit",
                 cap = limit,
                 detail = limitDetail,
                 monthDetail = overallDetail(),
-                note = when {
-                    limit == null -> "Add a daily or monthly cap for a head to get a daily limit."
-                    adjusted -> "Adjusted daily ${inr(limit)}, re-spread from what is left."
-                    else -> "Even daily ${inr(limit)}, split across the month."
-                },
-                toggleLabel = if (adjusted) "Using what is left after overspend." else "Using an even share of each cap.",
+                toggleLabel = if (adjusted) "Using adjusted caps after overspend." else "Using an even share of each cap.",
                 adjusted = adjusted,
                 onToggle = { vm.prefs.setAdjustedDaily(it) }
             )
@@ -315,6 +323,19 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                 BudgetRow(
                     h, byHead[h] ?: 0.0, capFor(h), noteExtra = headDetail(h)
                 ) { edit = h }
+            }
+        }
+        if (monthlyRows.isNotEmpty()) {
+            item(key = "monthly-only-header") {
+                CapInfo(
+                    "Monthly only", "A few times a month, so there is no daily limit.",
+                    Modifier.padding(24.dp, 18.dp, 24.dp, 4.dp), color = L.text
+                )
+            }
+            monthlyRows.forEach { h ->
+                item(key = "m$h") {
+                    BudgetRow(h, byHeadMonth[h] ?: 0.0, monthlyCaps[h]) { edit = h }
+                }
             }
         }
         item { Box(Modifier.padding(24.dp)) { MonoButton("+ Daily cap for a head", { picking = true }, filled = false) } }
@@ -329,14 +350,31 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     )
     edit?.let { key ->
         var v by remember(key) { mutableStateOf(caps[key]?.let { fmtAmt(it) } ?: "") }
+        var trackDaily by remember(key) { mutableStateOf(!monthlyOnly.contains(key)) }
         AlertDialog(
             onDismissRequest = { edit = null }, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
-            title = { Cap("Daily cap · $key", color = L.text) },
-            text = { Field("Amount per day (INR)", v, { v = it }, kb = KeyboardType.Decimal) },
-            confirmButton = { TextButton({ vm.setBudget(DAY_PREFIX + key, v.toDoubleOrNull() ?: 0.0); edit = null }) { Text("Save") } },
+            title = { Cap("Cap · $key", color = L.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Field("Amount per day (INR)", v, { v = it }, kb = KeyboardType.Decimal)
+                    CapInfo("Daily tracking", "Off uses only your monthly cap; no daily warning for this head.", color = L.text)
+                    SwitchRow("Track daily", trackDaily) { trackDaily = it }
+                }
+            },
+            confirmButton = {
+                TextButton({
+                    vm.prefs.setMonthlyOnlyHead(key, !trackDaily)
+                    vm.setBudget(DAY_PREFIX + key, if (trackDaily) v.toDoubleOrNull() ?: 0.0 else 0.0)
+                    edit = null
+                }) { Text("Save") }
+            },
             dismissButton = {
                 Row {
-                    TextButton({ vm.setBudget(DAY_PREFIX + key, 0.0); edit = null }) { Text("Clear") }
+                    TextButton({
+                        vm.setBudget(DAY_PREFIX + key, 0.0)
+                        vm.prefs.setMonthlyOnlyHead(key, false)
+                        edit = null
+                    }) { Text("Clear") }
                     TextButton({ edit = null }) { Text("Cancel") }
                 }
             }

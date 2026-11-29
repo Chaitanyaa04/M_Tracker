@@ -1,16 +1,18 @@
 package com.mtracker.app
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,7 +21,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.SwapHoriz
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
@@ -37,12 +38,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.time.LocalDate
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -106,7 +108,7 @@ fun Sparkline(v: List<Double>, modifier: Modifier, color: Color) {
 @Composable
 fun AccountCard(
     a: Account, balance: Double, series: List<Double>, hide: Boolean, parens: Boolean = false,
-    onEdit: (() -> Unit)? = null, onAdjust: (() -> Unit)? = null
+    onEdit: (() -> Unit)? = null
 ) {
     val base = cardColor(a.color)
     // Card gradients are saturated, so their foreground token stays white in every theme.
@@ -122,10 +124,7 @@ fun AccountCard(
                 Spacer(Modifier.width(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Cap(typeName(a.type), color = white.copy(alpha = 0.6f))
-                    if (onAdjust != null) Icon(Icons.Rounded.Tune, "Adjust current balance",
-                        tint = white.copy(alpha = 0.8f),
-                        modifier = Modifier.size(18.dp).clickable(onClick = onAdjust))
-                    if (onEdit != null) Icon(Icons.Rounded.Edit, "Edit account", tint = white.copy(alpha = 0.8f),
+                    if (onEdit != null) Icon(Icons.Rounded.Edit, "Edit account or balance", tint = white.copy(alpha = 0.8f),
                         modifier = Modifier.size(18.dp).clickable(onClick = onEdit))
                 }
             }
@@ -161,6 +160,7 @@ private fun Stat(label: String, value: String) {
     Column { Cap(label); Spacer(Modifier.height(4.dp)); Num(value, size = 15.sp) }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Unit, modifier: Modifier = Modifier) {
     val allAccs by vm.orderedAccounts.collectAsState()
@@ -174,40 +174,55 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
         val byId = active.associateBy { it.id }
         order.mapNotNull(byId::get) + active.filter { it.id !in order }
     }
-    var reordering by remember { mutableStateOf(false) }
     var draggingId by remember { mutableLongStateOf(0L) }
+    var dragDx by remember { mutableFloatStateOf(0f) }
+    var steps by remember { mutableIntStateOf(0) }
+    // Reorder locally first: cards slide immediately, and the saved order is written once on release.
+    var dragOrder by remember { mutableStateOf<List<Long>>(emptyList()) }
+    val reordering = draggingId != 0L
+    val shown = remember(accs, dragOrder) {
+        if (dragOrder.isEmpty()) accs
+        else {
+            val byId = accs.associateBy { it.id }
+            dragOrder.mapNotNull(byId::get) + accs.filter { it.id !in dragOrder }
+        }
+    }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     var editing by remember { mutableStateOf<Account?>(null) }
     var adding by remember { mutableStateOf(false) }
-    var adjustCandidate by remember { mutableStateOf<Account?>(null) }
     var deleteCandidate by remember { mutableStateOf<Account?>(null) }
     var selectedId by remember { mutableLongStateOf(-1L) }
-    val pager = rememberPagerState { accs.size + 1 }
-    // Track the account, not its page number, so archiving one card cannot silently
+    // Track the account, not its slot, so archiving or reordering cannot silently
     // make Edit / Recent point at a different account.
-    LaunchedEffect(accs) {
-        if (selectedId == -1L) selectedId = accs.firstOrNull()?.id ?: 0L
-        val target = if (selectedId == 0L) accs.size else accs.indexOfFirst { it.id == selectedId }.let { if (it < 0) 0 else it }
-        if (target in 0 until pager.pageCount && pager.currentPage != target) pager.scrollToPage(target)
+    LaunchedEffect(shown) {
+        if (dragOrder.isNotEmpty() && accs.map { it.id } == dragOrder) dragOrder = emptyList()
+        if (selectedId == -1L) selectedId = shown.firstOrNull()?.id ?: 0L
+        val target = shown.indexOfFirst { it.id == selectedId }
+        if (!reordering && target >= 0 && listState.firstVisibleItemIndex != target)
+            listState.animateScrollToItem(target)
     }
-    LaunchedEffect(pager.currentPage) {
-        selectedId = accs.getOrNull(pager.currentPage)?.id ?: 0L
+    LaunchedEffect(listState.firstVisibleItemIndex) {
+        selectedId = shown.getOrNull(listState.firstVisibleItemIndex)?.id ?: 0L
     }
     fun m(s: String) = if (hide) "••••••" else s
     fun total(type: String) = accs.filter { it.type == type }.sumOf { bal[it.id] ?: 0.0 }
     val net = accs.sumOf { bal[it.id] ?: 0.0 }
     val cashBank = total("BANK") + total("CASH")
     val owed = -total("CARD")
-    val names = remember(accs) { accs.associate { it.id to it.name } }
-    val cur = accs.firstOrNull { it.id == selectedId }
-    val currentIndex = if (selectedId == 0L) accs.size else accs.indexOfFirst { it.id == selectedId }.let { if (it < 0) 0 else it }
+    val names = remember(shown) { shown.associate { it.id to it.name } }
+    val cur = shown.firstOrNull { it.id == selectedId }
+    val currentIndex = if (selectedId == 0L) shown.size else shown.indexOfFirst { it.id == selectedId }.let { if (it < 0) 0 else it }
 
-    fun moveAccount(id: Long, steps: Int) {
-        val from = accs.indexOfFirst { it.id == id }
-        if (from < 0 || accs.size < 2) return
-        val to = (from + steps).coerceIn(0, accs.lastIndex)
+    fun moveLocal(id: Long, delta: Int) {
+        if (delta == 0) return
+        val ids = (if (dragOrder.isEmpty()) shown.map { it.id } else dragOrder).toMutableList()
+        val from = ids.indexOfFirst { it == id }
+        if (from < 0 || ids.size < 2) return
+        val to = (from + delta).coerceIn(0, ids.lastIndex)
         if (from == to) return
-        val next = accs.map { it.id }.toMutableList().also { it.add(to, it.removeAt(from)) }
-        vm.prefs.setAccountOrder(next)
+        ids.add(to, ids.removeAt(from))
+        dragOrder = ids
     }
 
     LazyColumn(modifier.fillMaxSize()) {
@@ -235,50 +250,92 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
             }
         }
         item {
-            HorizontalPager(
-                pager, userScrollEnabled = !reordering,
-                contentPadding = PaddingValues(horizontal = 24.dp), pageSpacing = 12.dp
-            ) { i ->
-                if (i < accs.size) {
-                    val a = accs[i]
-                    var pageWidthPx by remember { mutableFloatStateOf(1f) }
-                    Box(
-                        Modifier.fillMaxWidth()
-                            .onSizeChanged { pageWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                            .graphicsLayer(
-                                scaleX = if (draggingId == a.id) 0.97f else 1f,
-                                scaleY = if (draggingId == a.id) 0.97f else 1f
-                            )
-                            .pointerInput(a.id) {
-                                var total = 0f
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = { reordering = true; draggingId = a.id; total = 0f },
-                                    onDragEnd = {
-                                        val steps = (total / pageWidthPx).roundToInt()
-                                        reordering = false
-                                        draggingId = 0L
-                                        if (steps != 0) moveAccount(a.id, steps)
-                                    },
-                                    onDragCancel = { reordering = false; draggingId = 0L; total = 0f }
-                                ) { change, drag ->
-                                    change.consume()
-                                    total += drag.x
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val cardWidth = maxWidth - 48.dp
+                val slotPx = with(LocalDensity.current) { (cardWidth + 12.dp).toPx() }
+                val snap = rememberSnapFlingBehavior(listState)
+                LazyRow(
+                    state = listState,
+                    flingBehavior = snap,
+                    contentPadding = PaddingValues(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    userScrollEnabled = !reordering
+                ) {
+                    items(shown, key = { it.id }) { a ->
+                        val held = draggingId == a.id
+                        Box(
+                            Modifier.width(cardWidth)
+                                // Neighbours slide to their new place; the held card must stay under the finger.
+                                .then(if (held) Modifier else Modifier.animateItemPlacement())
+                                .graphicsLayer {
+                                    translationX = if (held) dragDx else 0f
+                                    val s = if (held) 1.03f else 1f
+                                    scaleX = s
+                                    scaleY = s
                                 }
-                            }
-                    ) {
-                        AccountCard(a, bal[a.id] ?: 0.0,
-                            remember(a, txns) { accountSeries(a, txns) }, hide, parens,
-                            onEdit = { editing = a }, onAdjust = { adjustCandidate = a })
+                                .pointerInput(a.id, slotPx) {
+                                    var start = 0
+                                    detectDragGesturesAfterLongPress(
+                                        onDragStart = {
+                                            start = shown.indexOfFirst { it.id == a.id }
+                                            dragOrder = shown.map { it.id }
+                                            draggingId = a.id
+                                            dragDx = 0f
+                                            steps = 0
+                                        },
+                                        onDragEnd = {
+                                            val committed = dragOrder
+                                            if (committed.isNotEmpty()) vm.prefs.setAccountOrder(committed)
+                                            val target = committed.indexOfFirst { it == a.id }
+                                            draggingId = 0L
+                                            dragDx = 0f
+                                            steps = 0
+                                            if (target >= 0) scope.launch {
+                                                listState.animateScrollToItem(target)
+                                                selectedId = a.id
+                                            }
+                                        },
+                                        onDragCancel = {
+                                            dragOrder = emptyList()
+                                            draggingId = 0L
+                                            dragDx = 0f
+                                            steps = 0
+                                        }
+                                    ) { change, drag ->
+                                        change.consume()
+                                        dragDx += drag.x
+                                        val wanted = (dragDx / slotPx).roundToInt().coerceIn(
+                                            -start.coerceAtLeast(0),
+                                            (shown.size - 1 - start).coerceAtLeast(0)
+                                        )
+                                        if (wanted != steps) {
+                                            moveLocal(a.id, wanted - steps)
+                                            dragDx -= (wanted - steps) * slotPx
+                                            steps = wanted
+                                        }
+                                    }
+                                }
+                        ) {
+                            AccountCard(a, bal[a.id] ?: 0.0,
+                                remember(a, txns) { accountSeries(a, txns) }, hide, parens,
+                                onEdit = { editing = a })
+                        }
                     }
-                } else AddCard { adding = true }
-            }
-            Row(Modifier.fillMaxWidth().padding(top = 14.dp), horizontalArrangement = Arrangement.Center) {
-                repeat(accs.size + 1) { i ->
-                    Box(Modifier.padding(3.dp).size(if (i == currentIndex) 7.dp else 5.dp).background(if (i == currentIndex) L.text else L.border, CircleShape))
+                    item(key = "add") { Box(Modifier.width(cardWidth)) { AddCard { adding = true } } }
                 }
             }
-            Cap("Long-press a card and drag left or right to reorder",
-                Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp), color = L.muted)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 14.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                repeat(shown.size + 1) { i ->
+                    Box(Modifier.padding(3.dp).size(if (i == currentIndex) 7.dp else 5.dp)
+                        .background(if (i == currentIndex) L.text else L.border, CircleShape))
+                }
+                Spacer(Modifier.width(8.dp))
+                InfoTip("Long-press a card and slide it to reorder.")
+            }
             Hairline(Modifier.padding(top = 8.dp))
         }
         if (cur != null) {
@@ -317,16 +374,14 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     }
 
     if (adding) AccountDialog(null, { adding = false }, { vm.saveAccount(it); adding = false }, {})
-    adjustCandidate?.let { a ->
-        BalanceAdjustDialog(a, bal[a.id] ?: 0.0,
-            onDismiss = { adjustCandidate = null },
-            onConfirm = { target ->
-                vm.adjustBalance(a.id, target) { _, msg -> onMsg(msg) }
-                adjustCandidate = null
-            })
-    }
     editing?.let { a ->
-        AccountDialog(a, { editing = null }, { vm.saveAccount(it); editing = null }, { deleteCandidate = a; editing = null })
+        AccountDialog(
+            a, { editing = null },
+            { vm.saveAccount(it); editing = null },
+            { deleteCandidate = a; editing = null },
+            currentBalance = bal[a.id] ?: 0.0,
+            onAdjust = { target -> vm.adjustBalance(a.id, target) { _, msg -> onMsg(msg) }; editing = null }
+        )
     }
     deleteCandidate?.let { a ->
         ConfirmDeleteAccountDialog(
@@ -335,39 +390,6 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
             { deleteCandidate = null }
         )
     }
-}
-
-@Composable
-private fun BalanceAdjustDialog(
-    account: Account, current: Double, onDismiss: () -> Unit, onConfirm: (Double) -> Unit
-) {
-    var text by remember { mutableStateOf(fmtAmt(current)) }
-    val target = text.toDoubleOrNull()
-    val gap = target?.let { round2(it - current) }
-    val valid = gap != null && abs(gap) >= 0.005
-    AlertDialog(
-        onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(20.dp),
-        title = { Cap("Adjust ${account.name} balance", color = L.text) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Current ledger balance: ${inr(current)}", color = L.muted, fontSize = 13.sp)
-                Field("Actual balance (₹)", text, { text = cleanAmount(it) },
-                    kb = KeyboardType.Decimal, autoFocus = true)
-                CapInfo(
-                    "Ledger entry",
-                    if (valid) "A ${if (gap!! > 0) "income" else "expense"} of ${inr(abs(gap))} will be saved under Suspense and excluded from budgets."
-                    else "Enter a different balance to record a Suspense adjustment.",
-                    color = L.text
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = valid, onClick = { if (valid) onConfirm(round2(target!!)) }) {
-                Text("Save adjustment", color = if (valid) L.accent else L.muted)
-            }
-        },
-        dismissButton = { TextButton(onDismiss) { Text("Cancel") } }
-    )
 }
 
 @Composable
@@ -382,7 +404,10 @@ fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismis
 }
 
 @Composable
-fun AccountDialog(account: Account?, onDismiss: () -> Unit, onSave: (Account) -> Unit, onDelete: () -> Unit) {
+fun AccountDialog(
+    account: Account?, onDismiss: () -> Unit, onSave: (Account) -> Unit, onDelete: () -> Unit,
+    currentBalance: Double = 0.0, onAdjust: ((Double) -> Unit)? = null
+) {
     var name by remember { mutableStateOf(account?.name ?: "") }
     var type by remember { mutableStateOf(account?.type ?: "BANK") }
     var customType by remember {
@@ -394,6 +419,12 @@ fun AccountDialog(account: Account?, onDismiss: () -> Unit, onSave: (Account) ->
     var openingText by remember {
         mutableStateOf(account?.let { fmtAmt(if (it.type == "CARD") -it.openingBalance else it.openingBalance) } ?: "")
     }
+    var actualText by remember(account?.id, currentBalance) {
+        mutableStateOf(if (account == null) "" else fmtAmt(currentBalance))
+    }
+    val actualTarget = actualText.toDoubleOrNull()
+    val balanceGap = if (account != null && onAdjust != null) actualTarget?.let { round2(it - currentBalance) } else null
+    val canAdjust = balanceGap != null && abs(balanceGap) >= 0.005
     val openLabel = if (type == "CARD") "Amount owed (INR)" else "Opening balance (INR)"
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = L.surface, shape = RoundedCornerShape(10.dp),
@@ -418,6 +449,23 @@ fun AccountDialog(account: Account?, onDismiss: () -> Unit, onSave: (Account) ->
                 )
                 if (type == "CUSTOM") Field("Custom type (e.g. Gold)", customType, { customType = it })
                 Field(openLabel, openingText, { openingText = it }, kb = KeyboardType.Decimal)
+                if (account != null && onAdjust != null) {
+                    CapInfo(
+                        "Current balance",
+                        "Enter what you actually have. Use Save balance; the difference goes under Suspense.",
+                        color = L.text
+                    )
+                    Field("Actual balance (₹)", actualText, { actualText = cleanAmount(it) }, kb = KeyboardType.Decimal)
+                    Num(
+                        if (canAdjust && balanceGap != null)
+                            "Will ${if (balanceGap > 0) "add" else "cut"} ${inr(abs(balanceGap))} under Suspense."
+                        else "No change yet.",
+                        size = 12.sp, color = L.muted
+                    )
+                    TextButton(enabled = canAdjust, onClick = {
+                        if (canAdjust && actualTarget != null) onAdjust?.invoke(round2(actualTarget))
+                    }) { Text("Save balance", color = if (canAdjust) L.accent else L.muted) }
+                }
                 SwitchRow("Use as default account", isDefault) { isDefault = it }
                 SwitchRow("Archive (hide from pickers)", archived) { archived = it }
                 Cap("Card colour", color = L.text)
@@ -440,7 +488,7 @@ fun AccountDialog(account: Account?, onDismiss: () -> Unit, onSave: (Account) ->
                     val savedType = if (type == "CUSTOM") customAccountType(customType) else type
                     onSave(Account(account?.id ?: 0, name.trim(), savedType, if (type == "CARD") -abs(v) else v, color, archived, isDefault && !archived))
                 }
-            }) { Text("Save") }
+            }) { Text(if (account == null) "Save" else "Save account") }
         },
         dismissButton = {
             Row {

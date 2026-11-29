@@ -136,7 +136,7 @@ class AppPrefs private constructor(c: Context) {
     val notifiedTag = MutableStateFlow(sp.getString("notifiedtag", "") ?: "")
     val defaultHeadsSeededV6 = MutableStateFlow(sp.getBoolean("headsseedv6", false))
     val showDailyCard = MutableStateFlow(sp.getBoolean("dailycard", false))   // off by default
-    val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread what is left
+    val adjustedDaily = MutableStateFlow(sp.getBoolean("adjustdaily", false)) // re-spread unspent budget
     val budgetView = MutableStateFlow(if (sp.getString("budgetview", "DAY") == "MONTH") "MONTH" else "DAY")
     /** One layout per entry view. Installs that had customised the old shared layout keep it. */
     val entryLayouts = MutableStateFlow(run {
@@ -146,6 +146,8 @@ class AppPrefs private constructor(c: Context) {
     val accountOrder = MutableStateFlow(
         (sp.getString("accountorder", null) ?: "").split(',').mapNotNull { it.toLongOrNull() }.distinct()
     )
+    /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
+    val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
     /** package -> every account it can pay from. Legacy single-account data is migrated on first read. */
     val appAccounts = MutableStateFlow(loadAppAccounts())
@@ -186,6 +188,10 @@ class AppPrefs private constructor(c: Context) {
     private fun load(): Map<String, Long> =
         (sp.getString("apps", "") ?: "").split(";").filter { it.contains("=") }
             .associate { val kv = it.split("="); kv[0] to (kv[1].toLongOrNull() ?: 0L) }
+
+    private fun loadEncodedSet(key: String): Set<String> =
+        (sp.getString(key, "") ?: "").split(';').filter { it.isNotBlank() }
+            .mapNotNull { runCatching { Uri.decode(it) }.getOrNull() }.toSet()
 
     private fun loadAppAccounts(): Map<String, Set<Long>> {
         val stored = sp.getString("app_accounts", null)
@@ -282,6 +288,11 @@ class AppPrefs private constructor(c: Context) {
         val clean = ids.distinct().filter { it > 0L }
         accountOrder.value = clean
         sp.edit().putString("accountorder", clean.joinToString(",")).apply()
+    }
+    fun setMonthlyOnlyHead(name: String, monthlyOnly: Boolean) {
+        val next = monthlyOnlyHeads.value.toMutableSet().apply { if (monthlyOnly) add(name) else remove(name) }
+        monthlyOnlyHeads.value = next
+        sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
     }
     fun setParenNegatives(v: Boolean) { parenNegatives.value = v; sp.edit().putBoolean("negparen", v).apply() }
     /** Every "Wrong call" makes that app need a longer visit before we ask again. */

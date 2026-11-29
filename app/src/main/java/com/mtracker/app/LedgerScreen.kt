@@ -434,8 +434,8 @@ fun SafeStrip(
             Column(Modifier.weight(1f)) {
                 CapInfo(
                     "Safe today",
-                    if (adjusted) "Left from your caps, spread over the days remaining."
-                    else "An even share of your caps for every day this month.",
+                    if (adjusted) "Spreads unspent budget over the days left."
+                    else "Same cap every day this month.",
                     color = L.text
                 )
             }
