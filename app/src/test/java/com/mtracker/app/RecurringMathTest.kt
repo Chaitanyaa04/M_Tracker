@@ -15,8 +15,9 @@ class RecurringMathTest {
     fun pauseThroughMonthEndSkipsTheEndDateItself() {
         val now = LocalDate.of(2026, 11, 29)
         val end = LocalDate.of(2026, 11, 30)
+        // A monthly repeat due on the 30th resumes on the next scheduled date, 30 Dec.
         assertEquals(
-            dayMillis(LocalDate.of(2026, 12, 5)),
+            dayMillis(LocalDate.of(2026, 12, 30)),
             RecurringMath.nextDueAfterPause(r("Rent", end, end), dayMillis(now))
         )
     }
