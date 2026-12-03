@@ -65,8 +65,6 @@ fun trendSeries(txns: List<Txn>, days: Int, now: LocalDate = LocalDate.now()): L
 
 private fun prettyDate(ms: Long): String = DateTimeFormatter.ofPattern("d MMM yy", Locale.ENGLISH)
     .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate())
-private fun dayHeading(ms: Long): String = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
-    .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate())
 private fun rangeText(from: Long, to: Long): String = "${prettyDate(from)} - ${prettyDate((to - 86_400_000L).coerceAtLeast(from))}"
 private fun selectedRange(range: Int, cFrom: Long, cTo: Long, now: LocalDate = LocalDate.now()): Pair<Long, Long> {
     if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) return cFrom to cTo
