@@ -281,15 +281,18 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
 fun TrendChart(series: List<Pair<String, Double>>) {
     val vals = series.map { it.second }
     val min = vals.minOrNull() ?: 0.0; val mx = vals.maxOrNull() ?: 1.0; val range = (mx - min).takeIf { it > 0 } ?: 1.0
+    val accent = L.accent
     Column {
         androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(120.dp)) {
             val step = size.width / (vals.size - 1).coerceAtLeast(1)
             val pts = vals.mapIndexed { i, v -> androidx.compose.ui.geometry.Offset(i * step, (size.height - ((v - min) / range * size.height).toFloat())) }
-            for (i in 0 until pts.lastIndex) drawLine(L.accent, pts[i], pts[i + 1], strokeWidth = 3f)
-            pts.forEach { drawCircle(L.accent, 4f, it) }
+            for (i in 0 until pts.lastIndex) {
+                drawLine(accent, pts[i], pts[i + 1], strokeWidth = 3f)
+            }
+            pts.forEach { p -> drawCircle(accent, 4f, p) }
         }
         Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            listOf(series.first().first, series[series.size / 2].first, series.last().first).forEach { Text(it, color = L.muted, fontSize = 10.sp) }
+            listOf(series.first().first, series[series.size / 2].first, series.last().first).forEach { label -> Text(label, color = L.muted, fontSize = 10.sp) }
         }
     }
 }
