@@ -415,7 +415,6 @@ private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, o
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑").forEach { (k, l) ->
                 Chip(l, sort == k, enabled = sort != null) { onSort(k) }
-                    .font(Interpretation(12.sp))
                     .background(sort == k ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                     .textColor(sort == k ? L.onAccent : L.text)
             }
@@ -424,7 +423,6 @@ private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, o
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("ALL" to "All", "IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments").forEach { (k, l) ->
                 Chip(l, flow == k, enabled = flow != null) { onFlow(k) }
-                    .font(Interpretation(12.sp))
                     .background(flow == k ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                     .textColor(flow == k ? L.onAccent : L.text)
         }
