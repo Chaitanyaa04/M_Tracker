@@ -183,12 +183,13 @@ fun App(vm: MainViewModel, onAuth: () -> Unit, onConfirm: (String, () -> Unit) -
     val locked by vm.locked.collectAsState()
     val secure by vm.prefs.secure.collectAsState()
     val haptics by vm.prefs.haptics.collectAsState()
+    val parenNeg by vm.prefs.parenNegatives.collectAsState()
     val win = (ctx as Activity).window
     LaunchedEffect(secure, locked) {
         if (secure || locked) win.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else win.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
     LedgerTheme(theme) {
-        CompositionLocalProvider(LocalHaptics provides haptics) {
+        CompositionLocalProvider(LocalHaptics provides haptics, LocalNegParen provides parenNeg) {
             Box(Modifier.fillMaxSize().background(L.bg)) {
                 if (!onboarded) Onboarding(vm) {
                     vm.prefs.setOnboarded(true)

@@ -389,8 +389,9 @@ fun TxnRow(
 
 /** Positive balances have no sign; negatives are red, with a sign or brackets by preference. */
 fun balanceText(v: Double, parens: Boolean): String = when {
-    v < -0.004 -> if (parens) "(${inr(v)})" else inrS(v)
-    else -> inr(v)
+    v > 0.004 -> inr(v)
+    v < -0.004 -> fmtMoney(v, parens)
+    else -> inr(0.0)
 }
 
 @Composable

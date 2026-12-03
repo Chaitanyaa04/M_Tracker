@@ -245,7 +245,7 @@ class Repository(private val db: AppDatabase) {
         record("ACCOUNT", id, "ARCHIVE", JSONObject().put("id", id).toString())
     }
 
-    /** Reconcile one account to a real-world balance with one ordinary Suspense row. */
+    /** Reconcile one account to a real-world balance with a dedicated Adjustment row. */
     suspend fun adjustBalance(accountId: Long, target: Double): Double = db.withTransaction {
         val a = d.allAccounts().firstOrNull { it.id == accountId }
             ?: error("Account not found.")
@@ -253,20 +253,45 @@ class Repository(private val db: AppDatabase) {
         val diff = round2(target - current)
         if (kotlin.math.abs(diff) < 0.005) return@withTransaction 0.0
         val kind = if (diff > 0) "INCOME" else "EXPENSE"
-        if (d.categoryByName("Suspense", kind) == null) {
-            d.insertCategory(Category("Suspense", kind,
-                if (kind == "INCOME") "bank" else "swap",
-                d.allCategories().filter { it.kind == kind }.maxOfOrNull { it.sortOrder }?.plus(1) ?: 0))
-        }
+        ensureAdjustmentHead(kind)
         save(Txn(
             type = kind, amount = kotlin.math.abs(diff), date = today(),
             merchant = "Balance adjustment", note = "Adjusted to current balance",
-            category = "Suspense", accountId = accountId, excludeFromBudget = true,
+            category = "Adjustment", accountId = accountId, excludeFromBudget = true,
             createdAt = System.currentTimeMillis()
         ))
         record("ACCOUNT", accountId, "BALANCE_ADJUST",
             JSONObject().put("from", current).put("to", target).toString())
         diff
+    }
+
+    private suspend fun ensureAdjustmentHead(kind: String) {
+        if (d.categoryByName("Adjustment", kind) == null) {
+            d.insertCategory(Category("Adjustment", kind,
+                defaultHeadIcon("Adjustment", kind),
+                d.allCategories().filter { it.kind == kind }.maxOfOrNull { it.sortOrder }?.plus(1) ?: 0))
+        }
+    }
+
+    suspend fun oldSuspenseAdjustmentIds(): List<Long> = db.withTransaction {
+        d.allTxns().filter { isOldSuspenseAdjustment(it) }.map { it.id }
+    }
+
+    suspend fun convertOldSuspenseAdjustments(ids: Set<Long>): Int = db.withTransaction {
+        var n = 0
+        d.allTxns().filter { it.id in ids && isOldSuspenseAdjustment(it) }.forEach { t ->
+            ensureAdjustmentHead(t.type)
+            save(t.copy(category = "Adjustment", excludeFromBudget = true, merchant = t.merchant.ifBlank { "Balance adjustment" }))
+            n++
+        }
+        n
+    }
+
+    private fun isOldSuspenseAdjustment(t: Txn): Boolean {
+        if (t.category != "Suspense" || !t.excludeFromBudget) return false
+        if (t.appPackage == "balance.adjust") return true
+        val text = "${t.merchant} ${t.note}".lowercase()
+        return "balance adjust" in text || "adjusted to current balance" in text
     }
 
     suspend fun setBudget(name: String, amount: Double) {

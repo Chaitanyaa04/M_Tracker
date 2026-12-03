@@ -118,13 +118,22 @@ fun LedgerTheme(mode: String, content: @Composable () -> Unit) {
     }
 }
 
+val LocalNegParen = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 // ---------- formatting ----------
-fun inr(v: Double): String {
+fun fmtMoney(v: Double, parenNeg: Boolean = false): String {
     val f = NumberFormat.getNumberInstance(Locale("en", "IN"))
     f.minimumFractionDigits = 2; f.maximumFractionDigits = 2
-    return "₹" + f.format(abs(v))
+    val absStr = "₹" + f.format(abs(v))
+    return when {
+        v >= -0.004 -> absStr
+        parenNeg -> "($absStr)"
+        else -> "−$absStr"
+    }
 }
-fun inrS(v: Double): String = (if (v < -0.004) "−" else "") + inr(v)
+fun inr(v: Double): String = fmtMoney(abs(v))
+@Composable
+fun inrS(v: Double): String = fmtMoney(v, LocalNegParen.current)
 
 // ---------- primitives ----------
 /** Understated uppercase tracked label. */
@@ -316,6 +325,18 @@ fun SegmentedChoice(
                 )
             }
         }
+    }
+}
+
+/** A subtle progress track; always guards against NaN and zero/negative caps. */
+@Composable
+fun ThinProgress(
+    value: Double, max: Double, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 6.dp,
+    track: Color = L.border, fill: Color = L.accent
+) {
+    val frac = if (max > 0.0) (value / max).toFloat().coerceIn(0f, 1f) else 0f
+    Box(modifier.fillMaxWidth().height(height).clip(RoundedCornerShape(height / 2)).background(track)) {
+        Box(Modifier.fillMaxWidth(frac).fillMaxHeight().clip(RoundedCornerShape(height / 2)).background(fill))
     }
 }
 

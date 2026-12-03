@@ -130,10 +130,11 @@ fun AccountCard(
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
                 Column(Modifier.weight(1f)) {
-                    Cap(if (a.type == "CARD" && balance < 0) "Owed" else "Balance", color = white.copy(alpha = 0.6f))
+                    val owedCard = a.type == "CARD" && balance < -0.004
+                    Cap(if (owedCard) "You owe" else "Balance", color = white.copy(alpha = 0.6f))
                     Spacer(Modifier.height(4.dp))
-                    val txt = if (hide) "••••••" else if (a.type == "CARD" && balance < 0) inr(balance) else balanceText(balance, parens)
-                    Num(txt, size = 30.sp, color = white, weight = FontWeight.Light)
+                    val txt = when { hide -> "••••••"; owedCard -> inrS(balance); else -> balanceText(balance, parens) }
+                    Num(txt, size = 30.sp, color = if (owedCard) L.red else white, weight = FontWeight.Light)
                 }
                 Sparkline(series, Modifier.width(96.dp).height(46.dp), white.copy(alpha = 0.75f))
             }
@@ -168,6 +169,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     val txns by vm.txns.collectAsState()
     val hide by vm.prefs.hideBalances.collectAsState()
     val parens by vm.prefs.parenNegatives.collectAsState()
+    val oldAdjustments by vm.oldAdjustmentIds.collectAsState()
     val order by vm.prefs.accountOrder.collectAsState()
     val accs = remember(allAccs, order) {
         val active = allAccs.filter { !it.archived }
@@ -207,7 +209,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     fun total(type: String) = accs.filter { it.type == type }.sumOf { bal[it.id] ?: 0.0 }
     val net = accs.sumOf { bal[it.id] ?: 0.0 }
     val cashBank = total("BANK") + total("CASH")
-    val owed = -total("CARD")
+    val owed = total("CARD").let { if (it < 0) -it else 0.0 }
     val names = remember(shown) { shown.associate { it.id to it.name } }
     val cur = shown.firstOrNull { it.id == selectedId }
     val currentIndex = if (selectedId == 0L) shown.size else shown.indexOfFirst { it.id == selectedId }.let { if (it < 0) 0 else it }
@@ -228,6 +230,19 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
     LazyColumn(modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(24.dp, 12.dp, 24.dp, 18.dp)) {
+                if (oldAdjustments.isNotEmpty()) {
+                    Surface(color = L.surface, shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, L.border)) {
+                        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Old balance adjustments found", color = L.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            Text("${oldAdjustments.size} old Suspense balance-adjustment row${if (oldAdjustments.size == 1) "" else "s"} can be converted to the separate Adjustment head. Nothing changes without your confirmation.", color = L.muted, fontSize = 12.sp, lineHeight = 17.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                MonoButton("Convert", { vm.convertOldAdjustments { n -> onMsg(if (n > 0) "Converted $n adjustment${if (n == 1) "" else "s"}" else "No adjustments converted") } }, Modifier.weight(1f))
+                                MonoButton("Not now", { vm.dismissOldAdjustments() }, Modifier.weight(1f), filled = false)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     CapInfo("Net worth", "Money across your active accounts. Cards owed are subtracted.", color = L.text)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -244,7 +259,7 @@ fun WalletView(vm: MainViewModel, onTransfer: () -> Unit, onMsg: (String) -> Uni
                 Spacer(Modifier.height(14.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(26.dp)) {
                     Stat("Cash & bank", m(inrS(cashBank)))
-                    Stat("Cards owed", m(inr(owed)))
+                    Stat("Cards owed", m(if (owed > 0.004) inrS(-owed) else inrS(0.0)), valueColor = if (!hide && owed > 0.004) L.red else L.text)
                     Stat("Wallets & UPI", m(inrS(accs.filter { isWalletLike(it.type) }.sumOf { bal[it.id] ?: 0.0 })))
                 }
             }
@@ -420,10 +435,10 @@ fun ConfirmDeleteAccountDialog(account: Account, onConfirm: () -> Unit, onDismis
     }
 }
 
-/** Allows a leading minus so a card's owed balance can be reconciled too. */
+/** Card owed amounts are entered as positive owed values; other accounts allow a leading minus. */
 private fun cleanSignedAmount(s: String): String {
     val negative = s.trimStart().startsWith("-")
-    val body = cleanAmount(s).replace("-", "")
+    val body = cleanAmount(s)
     return if (negative && body.isNotBlank() && body != "0") "-$body" else body
 }
 
@@ -440,27 +455,37 @@ fun AccountDialog(
     var color by remember { mutableIntStateOf(account?.color ?: ((name.length + 3) % CARD_COLORS.size)) }
     var archived by remember { mutableStateOf(account?.archived ?: false) }
     var isDefault by remember { mutableStateOf(account?.isDefault ?: false) }
+    fun displayAmountFor(t: String, balance: Double) = if (t == "CARD") abs(balance) else balance
+    fun storedAmountFor(t: String, input: Double) = if (t == "CARD") -abs(input) else input
     var openingText by remember {
-        mutableStateOf(account?.let { fmtAmt(if (it.type == "CARD") -it.openingBalance else it.openingBalance) } ?: "")
+        mutableStateOf(account?.let { fmtAmt(displayAmountFor(it.type, it.openingBalance)) } ?: "")
     }
-    var actualText by remember(account?.id, currentBalance) {
-        mutableStateOf(if (account == null || !reconcile) "" else fmtAmt(currentBalance))
+    var actualText by remember(account?.id, currentBalance, type) {
+        mutableStateOf(if (account == null || !reconcile) "" else fmtAmt(displayAmountFor(type, currentBalance)))
     }
-    val actualTarget = actualText.toDoubleOrNull()
+    var prevType by remember { mutableStateOf(type) }
+    androidx.compose.runtime.LaunchedEffect(type) {
+        if (prevType == type) return@LaunchedEffect
+        openingText.toDoubleOrNull()?.let { openingText = fmtAmt(displayAmountFor(type, storedAmountFor(prevType, it))) }
+        actualText.toDoubleOrNull()?.let { actualText = fmtAmt(displayAmountFor(type, storedAmountFor(prevType, it))) }
+        prevType = type
+    }
+    val actualTarget = actualText.toDoubleOrNull()?.let { storedAmountFor(type, it) }
     val balanceGap = if (reconcile) actualTarget?.let { round2(it - currentBalance) } else null
     val canAdjust = balanceGap != null && abs(balanceGap) >= 0.005
-    val openLabel = if (type == "CARD") "Amount owed (INR)" else "Opening balance (INR)"
+    val openLabel = if (type == "CARD") "Amount owed (₹)" else "Opening balance (₹)"
+    val currentLabel = if (type == "CARD") "Amount you owe now (₹)" else "Actual balance (₹)"
     val typeHint = when (type) {
         "BANK" -> "Savings or current account. A negative balance is allowed."
         "CASH" -> "Money you carry. No special rules."
-        "CARD" -> "Enter the amount owed. A negative balance means you owe the card."
+        "CARD" -> "Enter what you owe. Card owed amounts show in red."
         "WALLET", "UPI" -> "UPI apps and prepaid wallets behave the same: a plain balance."
         else -> "Your own label. It stays inside your backup."
     }
     fun builtAccount(): Account {
         val v = openingText.toDoubleOrNull() ?: 0.0
         val savedType = if (type == "CUSTOM") customAccountType(customType) else type
-        return Account(account?.id ?: 0, name.trim(), savedType, if (savedType == "CARD") -abs(v) else v,
+        return Account(account?.id ?: 0, name.trim(), savedType, storedAmountFor(savedType, v),
             color, archived, isDefault && !archived)
     }
     AppSheet(onDismiss = onDismiss) {
@@ -486,11 +511,11 @@ fun AccountDialog(
             Field(openLabel, openingText, { openingText = cleanSignedAmount(it) }, kb = KeyboardType.Decimal)
             if (reconcile) {
                 Hairline()
-                CapInfo("Current balance", "Save or Save balance; the difference goes under Suspense.", color = L.text)
-                Field("Actual balance (₹)", actualText, { actualText = cleanSignedAmount(it) }, kb = KeyboardType.Decimal)
+                CapInfo("Current balance", "Save or Save balance; the difference is recorded as a separate balance adjustment.", color = L.text)
+                Field(currentLabel, actualText, { actualText = cleanSignedAmount(it) }, kb = KeyboardType.Decimal)
                 Num(
                     if (canAdjust && balanceGap != null)
-                        "Will ${if (balanceGap > 0) "add" else "cut"} ${inr(abs(balanceGap))} under Suspense."
+                        "Will record ${if (balanceGap > 0) "an increase" else "a decrease"} of ${inr(abs(balanceGap))} as Adjustment."
                     else "No change yet.",
                     size = 12.sp, color = L.muted
                 )

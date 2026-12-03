@@ -22,7 +22,7 @@ object EntryForm {
 
     val FIELDS: List<Pair<String, String>> = listOf(
         TITLE to "Title", AMOUNT to "Amount", HEAD to "Head / category",
-        MERCHANT to "Merchant", ACCOUNT to "Account", FOR to "For",
+        MERCHANT to "Merchant", ACCOUNT to "Account", FOR to "Split & people",
         TAG to "Tag", DATE to "Date", EXCLUDE to "Exclude from budget", REPEAT to "Repeat"
     )
 

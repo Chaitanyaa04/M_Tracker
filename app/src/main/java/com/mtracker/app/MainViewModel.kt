@@ -162,6 +162,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 repo.seedDefaultHeads()
                 prefs.setDefaultHeadsSeededV6(true)
             }
+            refreshOldAdjustments()
         }
     }
 
@@ -292,13 +293,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun saveAccount(a: Account) = viewModelScope.launch { repo.saveAccount(a) }
 
     /** Saves account details first, then reconciles the balance in the same coroutine so the target is never lost. */
+    val oldAdjustmentIds = MutableStateFlow<List<Long>>(emptyList())
+    fun refreshOldAdjustments() = viewModelScope.launch { oldAdjustmentIds.value = repo.oldSuspenseAdjustmentIds() }
+    fun dismissOldAdjustments() { oldAdjustmentIds.value = emptyList() }
+    fun convertOldAdjustments(onResult: (Int) -> Unit = {}) = viewModelScope.launch {
+        val ids = oldAdjustmentIds.value.toSet()
+        val n = if (ids.isEmpty()) 0 else repo.convertOldSuspenseAdjustments(ids)
+        oldAdjustmentIds.value = emptyList()
+        onResult(n)
+    }
+
     fun saveAccount(a: Account, target: Double, onResult: (Double, String) -> Unit) = viewModelScope.launch {
         runCatching {
             repo.saveAccount(a)
             repo.adjustBalance(a.id, target)
         }.onSuccess { diff ->
+            refreshOldAdjustments()
             onResult(diff, if (diff == 0.0) "Already at that balance"
-            else "Adjusted by ${inr(kotlin.math.abs(diff))} under Suspense")
+            else "Recorded ${inr(kotlin.math.abs(diff))} as balance adjustment")
         }.onFailure { onResult(0.0, it.message ?: "Could not adjust balance") }
     }
 

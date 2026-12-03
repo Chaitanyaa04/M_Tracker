@@ -1,8 +1,8 @@
-package com.mtracker.app
+﻿package com.mtracker.app
 
-import androidx.compose.foundation.Canvas
+import android.app.DatePickerDialog
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -10,531 +10,468 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
+import java.time.*
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.max
 
-fun trendSeries(txns: List<Txn>, accs: List<Account>, lo: Long, hi: Long): List<Double> {
-    val z = ZoneId.systemDefault()
-    val opening = accs.sumOf { it.openingBalance }
-    val flows = txns.filter { it.accountDelta() != 0.0 }.sortedBy { it.date }
-    if (flows.isEmpty()) return emptyList()
-    val d0 = Instant.ofEpochMilli(if (lo == 0L) flows.first().date else lo).atZone(z).toLocalDate()
-    val d1 = Instant.ofEpochMilli(minOf(hi, today())).atZone(z).toLocalDate()
-    val n = (ChronoUnit.DAYS.between(d0, d1).toInt() + 1).coerceIn(1, 4000)
-    val out = ArrayList<Double>(n)
-    var run = 0.0
-    var idx = 0
-    for (i in 0 until n) {
-        val dm = dayMillis(d0.plusDays(i.toLong()))
-        while (idx < flows.size && flows[idx].date <= dm) {
-            val t = flows[idx++]
-            run += t.accountDelta()
+private const val FLOW_DAY = 0
+private const val FLOW_MONTH = 1
+private const val FLOW_WEEK = 2
+private const val RANGE_CUSTOM = 5
+
+private data class CashBucket(val label: String, val from: Long, val to: Long, val net: Double, val inflow: Double, val outflow: Double)
+private enum class DrillKind { TRANSACTIONS, DAILY_AVERAGE, BIGGEST_DAY, WEEKLY_RHYTHM }
+private data class DrillRequest(
+    val kind: DrillKind, val title: String, val subtitle: String, val from: Long, val to: Long,
+    val head: String? = null, val merchant: String? = null, val tag: String? = null, val day: Long? = null
+)
+
+fun trendSeries(txns: List<Txn>, days: Int, now: LocalDate = LocalDate.now()): List<Pair<String, Double>> {
+    if (days <= 0) return emptyList()
+    val window = txns.filter { it.date >= dayMillis(now.minusDays((days - 1).toLong())) }
+    val byDate = window.groupBy { it.date }
+    var balance = 0.0
+    for (i in days downTo 1) balance += byDate[dayMillis(now.minusDays(i.toLong()))]?.sumOf { it.accountDelta() } ?: 0.0
+    val anchor = (days - 1) / 7 * 7
+    return (anchor downTo 0 step 7).map { ago ->
+        val d = now.minusDays(ago.toLong())
+        val prev = d.minusDays(6)
+        for (i in 7 downTo 1) {
+            val day = d.minusDays(i.toLong())
+            if (!day.isBefore(prev)) balance += byDate[dayMillis(day)]?.sumOf { it.accountDelta() } ?: 0.0
         }
-        out.add(opening + run)
+        DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH).format(d) to balance
     }
-    if (out.size <= 240) return out
-    val step = out.size / 240.0
-    return (0 until 240).map { out[(it * step).toInt()] } + out.last()
 }
 
-private fun prettyDate(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
-    .format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH))
-
-private fun rangeText(lo: Long, hi: Long): String {
-    val end = if (hi == Long.MAX_VALUE) System.currentTimeMillis() else hi
-    return if (lo == 0L) "from ${prettyDate(end)}" else "${prettyDate(lo)} – ${prettyDate(end)}"
+private fun prettyDate(ms: Long): String = DateTimeFormatter.ofPattern("d MMM yy", Locale.ENGLISH)
+    .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate())
+private fun dayHeading(ms: Long): String = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
+    .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate())
+private fun rangeText(from: Long, to: Long): String = "${prettyDate(from)} - ${prettyDate((to - 86_400_000L).coerceAtLeast(from))}"
+private fun selectedRange(range: Int, cFrom: Long, cTo: Long, now: LocalDate = LocalDate.now()): Pair<Long, Long> {
+    if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) return cFrom to cTo
+    return when (range.coerceIn(0, 4)) {
+        0 -> dayMillis(now.minusDays(29)) to Long.MAX_VALUE
+        1 -> dayMillis(now.minusDays(89)) to Long.MAX_VALUE
+        2 -> dayMillis(now.minusDays(181)) to Long.MAX_VALUE
+        3 -> dayMillis(now.minusDays(364)) to Long.MAX_VALUE
+        else -> 0L to Long.MAX_VALUE
+    }
 }
+private fun previousRange(range: Int, cFrom: Long, cTo: Long, now: LocalDate = LocalDate.now()): Pair<Long, Long>? {
+    if (range in 0..3) {
+        val days = listOf(30L, 90L, 182L, 365L)[range]
+        return dayMillis(now.minusDays(days * 2 - 1)) to dayMillis(now.minusDays(days))
+    }
+    if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) {
+        val fromDate = Instant.ofEpochMilli(cFrom).atZone(ZoneId.systemDefault()).toLocalDate()
+        val toDate = Instant.ofEpochMilli(cTo - 1).atZone(ZoneId.systemDefault()).toLocalDate()
+        val len = ChronoUnit.DAYS.between(fromDate, toDate) + 1
+        return dayMillis(fromDate.minusDays(len)) to cFrom
+    }
+    return null
+}
+private fun inRange(date: Long, from: Long, to: Long) = date >= from && date < to
+private fun isSpendTxn(t: Txn) = t.type == "EXPENSE" && !t.excludeFromBudget
+private fun isIncomeTxn(t: Txn) = t.type == "INCOME" && !t.excludeFromBudget
+private fun isAdjustmentTxn(t: Txn) = t.excludeFromBudget && (t.type == "INCOME" || t.type == "EXPENSE")
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val txns by vm.txns.collectAsState()
-    val accs by vm.orderedAccounts.collectAsState()
-    var range by rememberSaveable { mutableIntStateOf(0) }
+    val accs by vm.accounts.collectAsState()
+    val peopleNames by vm.peopleNames.collectAsState()
+    val names = remember(accs) { accs.associate { it.id to it.name } }
+    var range by rememberSaveable { mutableIntStateOf(1) }
     var cFrom by rememberSaveable { mutableLongStateOf(0L) }
     var cTo by rememberSaveable { mutableLongStateOf(0L) }
-    var showRange by remember { mutableStateOf(false) }
-    var period by remember { mutableStateOf<Triple<String, Long, Long>?>(null) }
+    var picker by rememberSaveable { mutableStateOf(false) }
     var flowMode by rememberSaveable { mutableIntStateOf(FLOW_WEEK) }
-    val ranges = listOf("1M" to 1, "3M" to 3, "6M" to 6, "1Y" to 12, "All" to 0)
+    var weekOffset by rememberSaveable { mutableIntStateOf(0) }
+    var drill by remember { mutableStateOf<DrillRequest?>(null) }
 
-    val (lo, hi) = if (range == 5 && cTo != 0L) cFrom to cTo
-    else if (range == 5) 0L to Long.MAX_VALUE
-    else {
-        val m = ranges[range].second
-        (if (m == 0) 0L else dayMillis(LocalDate.now().minusMonths(m.toLong()))) to Long.MAX_VALUE
-    }
-    val ex = remember(txns, lo, hi) { txns.filter { it.type == "EXPENSE" && it.date in lo..hi } }
+    val now = LocalDate.now()
+    val (lo, hi) = selectedRange(range, cFrom, cTo, now)
+    val ex = remember(txns, lo, hi) { txns.filter { isSpendTxn(it) && inRange(it.date, lo, hi) } }
     val total = ex.sumOf { it.myAmount }
-    val cats = remember(ex) { ex.groupBy { it.category }.map { it.key to it.value.sumOf { t -> t.myAmount } }.sortedByDescending { it.second } }
-    val merchants = remember(ex) {
-        ex.filter { it.merchant.isNotBlank() }.groupBy { it.merchant.trim() }
-            .map { it.key to it.value.sumOf { t -> t.myAmount } }.sortedByDescending { it.second }
-    }
-    val tags = remember(ex) {
-        ex.filter { it.tag.isNotBlank() }.groupBy { "#" + it.tag.trim() }
-            .map { it.key to it.value.sumOf { t -> t.myAmount } }.sortedByDescending { it.second }
-    }
-    val series = remember(txns, accs, lo, hi) { trendSeries(txns, accs.filter { !it.archived }, lo, hi) }
+    val cats = ex.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
+    val merchants = ex.filter { it.merchant.isNotBlank() }.groupBy { it.merchant.trim() }
+        .mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
+    val tags = ex.filter { it.tag.isNotBlank() }.groupBy { "#" + it.tag.trim() }
+        .mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
+    val series = remember(ex) { trendSeries(ex, 90) }
+    val topCat = cats.firstOrNull(); val topMer = merchants.firstOrNull()
+    val byDate = ex.groupBy { it.date }.mapValues { e -> e.value.sumOf { it.myAmount } }
+    val busiest = byDate.maxByOrNull { it.value }
+    val active = byDate.size.coerceAtLeast(1)
+    val avg = total / active
+    val prev = previousRange(range, cFrom, cTo, now)
+    val prevSpend = prev?.let { (pLo, pHi) -> txns.filter { isSpendTxn(it) && inRange(it.date, pLo, pHi) }.sumOf { it.myAmount } } ?: 0.0
+    val hasPrev = prev != null && prevSpend > 0.0
+    val chg = if (hasPrev) ((total - prevSpend) / prevSpend) * 100 else 0.0
+    val up = total >= prevSpend
+    val periodLabel = if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) rangeText(cFrom, cTo)
+        else listOf("Last 30 days", "Last 3 months", "Last 6 months", "Last year", "All time")[range.coerceIn(0, 4)]
 
-    val z = ZoneId.systemDefault()
-    val startDate = Instant.ofEpochMilli(if (lo == 0L) (ex.minOfOrNull { it.date } ?: today()) else lo).atZone(z).toLocalDate()
-    val endDate = Instant.ofEpochMilli(minOf(hi, System.currentTimeMillis())).atZone(z).toLocalDate()
-    val days = (ChronoUnit.DAYS.between(startDate, endDate) + 1).coerceAtLeast(1)
-    val dailyAvg = total / days
-    val biggestDay = ex.groupBy { it.date }.mapValues { e -> e.value.sumOf { it.myAmount } }.maxByOrNull { it.value }
-    var d = startDate
-    val weekdayTotals = DoubleArray(7)
-    ex.forEach { weekdayTotals[Instant.ofEpochMilli(it.date).atZone(z).toLocalDate().dayOfWeek.value - 1] += it.myAmount }
-    val weekdayCounts = IntArray(7)
-    d = startDate
-    while (!d.isAfter(endDate) && ChronoUnit.DAYS.between(startDate, d) < 4000) {
-        weekdayCounts[d.dayOfWeek.value - 1]++
-        d = d.plusDays(1)
-    }
-    val weekdayAvgs = DoubleArray(7) { i -> if (weekdayCounts[i] > 0) weekdayTotals[i] / weekdayCounts[i] else 0.0 }
-
-    val previous: Triple<Long, Long, Double>? = remember(txns, range, cFrom, cTo) {
-        when {
-            range == 5 && cTo != cFrom && cTo > cFrom -> {
-                val len = cTo - cFrom
-                Triple(cFrom - len, cFrom, txns.filter { it.type == "EXPENSE" && it.date in (cFrom - len) until cFrom }.sumOf { it.myAmount })
-            }
-            range == 5 -> null
-            else -> {
-                val m = ranges[range].second
-                if (m == 0) null else {
-                    val to = dayMillis(LocalDate.now().minusMonths(m.toLong()))
-                    val from = dayMillis(LocalDate.now().minusMonths((m * 2).toLong()))
-                    Triple(from, to, txns.filter { it.type == "EXPENSE" && it.date in from until to }.sumOf { it.myAmount })
+    LazyColumn(modifier.fillMaxSize().background(L.bg)) {
+        stickyHeader {
+            Column(Modifier.fillMaxWidth().background(L.bg).padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Period", color = L.text); Spacer(Modifier.weight(1f))
+                    if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) Text(rangeText(cFrom, cTo), color = L.muted, fontSize = 12.sp)
                 }
-            }
-        }
-    }
-
-    LazyColumn(modifier.fillMaxSize()) {
-        item {
-            Column(Modifier.padding(24.dp, 16.dp, 24.dp, 16.dp)) {
-                Cap("Total spend", color = L.text)
                 Spacer(Modifier.height(8.dp))
-                Num(inr(total), size = 44.sp, weight = FontWeight.Light)
-                Spacer(Modifier.height(2.dp))
-                Text(rangeText(lo, minOf(hi, System.currentTimeMillis())), color = L.muted.copy(alpha = 0.72f), fontSize = 12.sp)
-                Spacer(Modifier.height(16.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ranges.forEachIndexed { i, r -> Chip(r.first, range == i) { range = i } }
-                    Chip(if (range == 5 && cTo != 0L) "Custom ✓" else "Custom", range == 5) { showRange = true }
+                    listOf("1M", "3M", "6M", "1Y", "All", "Custom").forEachIndexed { i, l -> Chip(l, range == i) { if (i == RANGE_CUSTOM) picker = true else range = i } }
                 }
             }
             Hairline()
         }
-        // Cash flow is the quickest answer to "where did my money go?", so keep it up front.
-        item { CashFlow(txns, flowMode, { flowMode = it }, { l, a, b -> period = Triple(l, a, b) }) }
         item {
-            Column(Modifier.padding(24.dp, 20.dp)) {
-                Cap("What stands out", color = L.text)
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InsightCard(
-                        "Daily average", inr(dailyAvg), "$days days counted", rangeText(lo, minOf(hi, System.currentTimeMillis())),
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightCard(
-                        "Biggest day", biggestDay?.let { inr(it.value) } ?: "—",
-                        biggestDay?.key?.let { dayLabel(it) } ?: "No spending yet",
-                        biggestDay?.key?.let { prettyDate(it) } ?: "—",
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    InsightCard(
-                        "Top head", cats.firstOrNull()?.first ?: "—",
-                        cats.firstOrNull()?.let { inr(it.second) } ?: "No data",
-                        rangeText(lo, minOf(hi, System.currentTimeMillis())),
-                        modifier = Modifier.weight(1f)
-                    )
-                    InsightCard(
-                        "Top merchant", merchants.firstOrNull()?.first ?: "—",
-                        merchants.firstOrNull()?.let { inr(it.second) } ?: "No data",
-                        rangeText(lo, minOf(hi, System.currentTimeMillis())),
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-            Hairline()
-        }
-        if (previous != null) item {
-            ComparisonCard(
-                current = total, previous = previous.third,
-                currentLabel = rangeText(lo, minOf(hi, System.currentTimeMillis())),
-                previousLabel = rangeText(previous.first, previous.second)
-            )
-            Hairline()
-        }
-        item {
-            Column(Modifier.padding(24.dp, 20.dp)) {
-                Cap("Balance trend", color = L.text)
+            Column(Modifier.padding(24.dp)) {
+                Cap("Total spend · $periodLabel", color = L.text)
                 Spacer(Modifier.height(8.dp))
-                if (series.size >= 2) {
-                    val first = series.first(); val last = series.last(); val delta = last - first
-                    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Num(inrS(last), size = 26.sp, weight = FontWeight.Light)
-                        Num(
-                            (if (delta >= 0) "▲ +" else "▼ −") + inr(delta) +
-                                (if (first != 0.0) "  " + String.format(Locale.US, "%.1f", abs(delta / first) * 100) + "%" else ""),
-                            size = 13.sp, color = if (delta >= 0) L.green else L.red
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    TrendChart(series)
-                    Text(rangeText(lo, minOf(hi, System.currentTimeMillis())), color = L.muted.copy(alpha = 0.72f), fontSize = 11.sp)
-                } else Text("Log a few transactions to see your trend.", color = L.muted, fontSize = 13.sp)
+                Num(inr(total), size = 48.sp, weight = FontWeight.Light)
+                Spacer(Modifier.height(6.dp))
+                Text("Excludes balance adjustments and budget-excluded rows.", color = L.muted, fontSize = 12.sp)
             }
-            Hairline()
         }
+        item { CashFlow(txns, flowMode, { flowMode = it }) { b -> drill = DrillRequest(DrillKind.TRANSACTIONS, b.label, rangeText(b.from, b.to), b.from, b.to) } }
+        item { Cap("What stands out", Modifier.padding(24.dp, 24.dp, 24.dp, 12.dp), color = L.text) }
         item {
-            WeekdayPattern(weekdayAvgs)
-            Hairline()
+            Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                InsightCard("Daily average", inrS(avg), Modifier.weight(1f)) { drill = DrillRequest(DrillKind.DAILY_AVERAGE, "Daily average", periodLabel, lo, hi) }
+                InsightCard("Biggest day", busiest?.let { dayHeading(it.key) to inrS(it.value) } ?: "—", Modifier.weight(1f)) {
+                    busiest?.let { drill = DrillRequest(DrillKind.BIGGEST_DAY, "Biggest day", dayHeading(it.key), it.key, it.key + 86_400_000L, day = it.key) }
+                }
+            }
         }
-        item { Ranked("Spend by head", cats, heads = true) }
-        item { Ranked("Top merchants", merchants) }
-        item { Ranked("Spend by tag", tags) }
-        item { Spacer(Modifier.height(96.dp)) }
+        item { Spacer(Modifier.height(12.dp)) }
+        item {
+            Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                InsightCard("Top head", topCat?.let { val pct = if (total > 0) (it.second / total * 100).toInt() else 0; it.first to "${inrS(it.second)} · $pct% of spend" } ?: "—", Modifier.weight(1f)) {
+                    topCat?.let { drill = DrillRequest(DrillKind.TRANSACTIONS, it.first, "Top head · $periodLabel", lo, hi, head = it.first) }
+                }
+                InsightCard("Top merchant", topMer?.let { it.first to inrS(it.second) } ?: "—", Modifier.weight(1f)) {
+                    topMer?.let { drill = DrillRequest(DrillKind.TRANSACTIONS, it.first, "Top merchant · $periodLabel", lo, hi, merchant = it.first) }
+                }
+            }
+        }
+        item { Hairline() }
+        if (hasPrev) { item { ComparisonCard(total, prevSpend, chg, up) }; item { Hairline() } }
+        item { Cap("Balance trend", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
+        item {
+            Box(Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).background(L.surface).padding(horizontal = 12.dp, vertical = 14.dp)) {
+                if (series.size > 1) TrendChart(series) else Text("Not enough data for a trend yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+            }
+            Spacer(Modifier.height(24.dp))
+        }
+        item { Hairline() }
+        item {
+            WeeklyRhythm(ex, weekOffset, onOffset = { weekOffset = it }, onDay = { day, label ->
+                drill = DrillRequest(DrillKind.TRANSACTIONS, label, "Weekly rhythm · $periodLabel", day, day + 86_400_000L, day = day)
+            }, onHead = { drill = DrillRequest(DrillKind.WEEKLY_RHYTHM, "Weekly rhythm", periodLabel, lo, hi) })
+        }
+        item { Spacer(Modifier.height(24.dp)); Hairline() }
+        item { Ranked("Spend by head", cats, heads = true) { name -> drill = DrillRequest(DrillKind.TRANSACTIONS, name, "Head · $periodLabel", lo, hi, head = name) } }
+        item { Ranked("Top merchants", merchants) { name -> drill = DrillRequest(DrillKind.TRANSACTIONS, name, "Merchant · $periodLabel", lo, hi, merchant = name) } }
+        item { Ranked("Spend by tag", tags) { name -> drill = DrillRequest(DrillKind.TRANSACTIONS, name, "Tag · $periodLabel", lo, hi, tag = name.removePrefix("#")) } }
+        item { Spacer(Modifier.height(40.dp)) }
     }
 
-    period?.let { PeriodSheet(it.first, it.second, it.third, vm) { period = null } }
-
-    if (showRange) {
-        val st = rememberDateRangePickerState()
-        DatePickerDialog(
-            onDismissRequest = { showRange = false },
-            confirmButton = {
-                TextButton({
-                    val a = st.selectedStartDateMillis; val b = st.selectedEndDateMillis
-                    if (a != null && b != null) { cFrom = pickerToLocal(a); cTo = pickerToLocal(b); range = 5 }
-                    showRange = false
-                }) { Text("OK") }
-            },
-            dismissButton = { TextButton({ showRange = false }) { Text("Cancel") } }
-        ) { DateRangePicker(st, modifier = Modifier.height(500.dp)) }
-    }
+    drill?.let { d -> DrillSheet(d, txns, names, peopleNames, vm) { drill = null } }
+    if (picker) DatePickerDialog(LocalContext.current, { _, y, m, d ->
+        val s = dayMillis(LocalDate.of(y, m + 1, d))
+        if (cFrom == 0L || cTo != 0L) { cFrom = s; cTo = 0L }
+        else {
+            if (s >= cFrom) cTo = dayMillis(LocalDate.of(y, m + 1, d).plusDays(1))
+            else { cTo = dayMillis(Instant.ofEpochMilli(cFrom).atZone(ZoneId.systemDefault()).toLocalDate().plusDays(1)); cFrom = s }
+            range = RANGE_CUSTOM; picker = false
+        }
+    }, now.year, now.monthValue - 1, now.dayOfMonth).apply {
+        setOnDismissListener { if (cTo == 0L) { cFrom = 0L; picker = false } }
+        setTitle(if (cFrom == 0L || cTo != 0L) "Start date" else "End date")
+    }.show()
 }
 
 @Composable
-private fun InsightCard(
-    label: String, value: String, note: String, date: String,
-    modifier: Modifier = Modifier, tint: Color = L.text
-) {
+fun InsightCard(title: String, body: Any?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
     val shape = RoundedCornerShape(16.dp)
-    Column(
-        modifier.height(120.dp).clip(shape).background(L.surface)
-            .border(1.dp, L.border, shape).padding(16.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Cap(label, color = L.muted)
-        Text(value, color = tint, fontSize = 18.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+    Box(modifier.clip(shape).background(L.surface).then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier).padding(16.dp)) {
         Column {
-            Text(note, color = L.muted, fontSize = 11.sp, maxLines = 1)
-            Text(date, color = L.muted.copy(alpha = 0.65f), fontSize = 10.sp, maxLines = 1)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Cap(title, Modifier.weight(1f))
+                if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            when (body) {
+                is Pair<*, *> -> { Text(body.first.toString(), color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Light, maxLines = 1); Text(body.second.toString(), color = L.muted, fontSize = 13.sp, maxLines = 1) }
+                is String -> Text(body, color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Light)
+                else -> Text("—", color = L.muted, fontSize = 20.sp)
+            }
         }
     }
 }
 
 @Composable
-private fun ComparisonCard(current: Double, previous: Double, currentLabel: String, previousLabel: String) {
-    val diff = current - previous
-    val pct = if (previous > 0.004) abs(diff / previous) * 100 else null
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        Modifier.padding(horizontal = 24.dp, vertical = 12.dp).fillMaxWidth().clip(shape)
-            .background(L.surface).border(1.dp, L.border, shape).padding(18.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Cap("Compared with the previous period", color = L.text)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f)) {
-                Cap("This period", color = L.muted)
-                Num(inr(current), size = 17.sp)
-                Text(currentLabel, color = L.muted.copy(alpha = 0.65f), fontSize = 10.sp, maxLines = 1)
-            }
-            Column(Modifier.weight(1f)) {
-                Cap("Previous", color = L.muted)
-                Num(inr(previous), size = 17.sp, color = L.muted)
-                Text(previousLabel, color = L.muted.copy(alpha = 0.65f), fontSize = 10.sp, maxLines = 1)
-            }
-        }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Num(
-                (if (diff >= 0) "▲ +" else "▼ −") + inr(diff) +
-                    (pct?.let { "  " + String.format(Locale.US, "%.1f", it) + "%" } ?: ""),
-                size = 14.sp, color = if (diff >= 0) L.red else L.green
-            )
-            Text(if (diff >= 0) "spending went up" else "spending went down", color = L.muted, fontSize = 12.sp)
-        }
+fun ComparisonCard(total: Double, previous: Double, change: Double, up: Boolean) {
+    val d = abs(change).toInt(); val same = abs(total - previous) < 0.01
+    val main = when { previous <= 0.0 -> "No previous period"; same -> "Same as last period"; else -> "$d% ${if (up) "more" else "less"} than last period" }
+    val sub = when { previous <= 0.0 -> "—"; same -> inrS(previous); else -> "${if (up) "+" else "-"}${inrS(abs(total - previous))} vs ${inrS(previous)}" }
+    Column(Modifier.padding(24.dp)) {
+        Cap("Compared to last period", color = L.text); Spacer(Modifier.height(8.dp))
+        Text(main, color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Light); Spacer(Modifier.height(4.dp))
+        Text(sub, color = L.muted, fontSize = 14.sp); Spacer(Modifier.height(10.dp))
+        val mx = max(total, previous).takeIf { it > 0 } ?: 1.0
+        Text("This period", color = L.muted, fontSize = 11.sp); ThinProgress(total, mx, height = 6.dp, fill = L.text)
+        Spacer(Modifier.height(8.dp))
+        Text("Last period", color = L.muted, fontSize = 11.sp); ThinProgress(previous, mx, height = 6.dp, fill = L.muted)
     }
 }
 
 @Composable
-private fun WeekdayPattern(avgs: DoubleArray) {
-    val labels = listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-    val max = avgs.maxOrNull() ?: 0.0
-    val busiest = avgs.indexOfMax()
-    Column(Modifier.padding(24.dp, 20.dp)) {
-        Cap("Weekly rhythm", color = L.text)
-        Spacer(Modifier.height(4.dp))
-        Text("Average spend on each weekday in this period.", color = L.muted, fontSize = 12.sp)
-        Spacer(Modifier.height(14.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            avgs.forEachIndexed { i, v ->
-                val h = (if (max > 0) v / max * 64.0 else 0.0).coerceAtLeast(2.0).toFloat().dp
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.BottomCenter) {
-                        Box(
-                            Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(5.dp, 5.dp, 2.dp, 2.dp))
-                                .background(if (i == busiest) L.accent else L.border)
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(labels[i], color = if (i == busiest) L.text else L.muted.copy(alpha = 0.72f), fontSize = 10.sp)
-                    Text(if (max > 0) inr(v) else "—", color = L.muted, fontSize = 9.sp, maxLines = 1)
+private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, onDay: (Long, String) -> Unit, onHead: () -> Unit) {
+    val end = LocalDate.now().plusWeeks(offset.toLong()); val start = end.minusDays(6)
+    val days = (0..6).map { start.plusDays(it.toLong()) }
+    val by = days.associateWith { d -> ex.filter { it.date == dayMillis(d) }.sumOf { it.myAmount } }
+    val maxV = by.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0; val total = by.values.sum()
+    Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).clickable(onClick = onHead)) { Cap("Weekly rhythm · tap for details", color = L.text); Text(rangeText(dayMillis(start), dayMillis(end.plusDays(1))), color = L.muted, fontSize = 12.sp) }
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous week", tint = L.muted, modifier = Modifier.size(20.dp).tactile { onOffset(offset - 1) })
+            Spacer(Modifier.width(10.dp))
+            Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next week", tint = if (offset < 0) L.muted else L.border, modifier = Modifier.size(20.dp).then(if (offset < 0) Modifier.tactile { onOffset(offset + 1) } else Modifier))
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+            days.forEach { d ->
+                val v = by[d] ?: 0.0
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH).format(d)) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                    Box(Modifier.fillMaxWidth().height((72 * (v / maxV)).dp.coerceAtLeast(if (v > 0) 4.dp else 0.dp)).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(if (v > 0) L.accent else L.border.copy(alpha = 0.45f)))
                 }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(
-            if (max > 0) "${labels[busiest]} is your heaviest spend day." else "No spending in this period yet.",
-            color = L.muted, fontSize = 12.sp
-        )
-    }
-}
-
-private fun DoubleArray.indexOfMax(): Int {
-    var best = 0
-    for (i in 1 until size) if (this[i] > this[best]) best = i
-    return best
-}
-
-@Composable
-fun TrendChart(v: List<Double>) {
-    val line = L.text
-    val base = L.border
-    Canvas(Modifier.fillMaxWidth().height(120.dp)) {
-        val mn = v.min(); val mx = v.max()
-        val span = if (mx - mn > 0) mx - mn else 1.0
-        val pad = 4.dp.toPx()
-        val path = Path()
-        v.forEachIndexed { i, y ->
-            val px = size.width * i / (v.size - 1)
-            val py = size.height - pad - ((y - mn) / span * (size.height - 2 * pad)).toFloat()
-            if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
-        }
-        drawLine(base, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx())
-        drawPath(path, line, style = Stroke(width = 1.5.dp.toPx()))
-    }
-}
-
-private data class FlowRow(val label: String, val date: String, val value: Double, val range: Pair<Long, Long>)
-
-private const val FLOW_DAY = 0
-private const val FLOW_MONTH = 1   // kept so existing saved preference still means Month
-private const val FLOW_WEEK = 2
-
-@Composable
-fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (String, Long, Long) -> Unit) {
-    val flows = remember(txns) { txns.filter { it.type == "EXPENSE" || it.type == "INCOME" } }
-    fun net(a: Long, b: Long) = flows.filter { it.date >= a && it.date < b }.sumOf { if (it.type == "INCOME") it.amount else -it.myAmount }
-    val rows: List<FlowRow> = when (mode) {
-        FLOW_WEEK -> (0..5).map { k ->
-            val now = LocalDate.now()
-            val monday = now.minusDays((now.dayOfWeek.value - 1).toLong()).minusWeeks(k.toLong())
-            val a = dayMillis(monday); val b = dayMillis(monday.plusWeeks(1))
-            FlowRow(
-                "Week",
-                "${monday.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH))} – " +
-                    monday.plusDays(6).format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)),
-                net(a, b), a to b
-            )
-        }
-        FLOW_MONTH -> (0..5).map { k ->
-            val month = LocalDate.now().withDayOfMonth(1).minusMonths(k.toLong())
-            val a = dayMillis(month); val b = dayMillis(month.plusMonths(1))
-            FlowRow(
-                month.format(DateTimeFormatter.ofPattern("MMMM", Locale.ENGLISH)),
-                month.format(DateTimeFormatter.ofPattern("yyyy", Locale.ENGLISH)),
-                net(a, b), a to b
-            )
-        }
-        else -> (0..6).map { k ->
-            val day = LocalDate.now().minusDays(k.toLong())
-            val a = dayMillis(day); val b = dayMillis(day.plusDays(1))
-            FlowRow(
-                day.format(DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH)),
-                day.format(DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)),
-                net(a, b), a to b
-            )
-        }
-    }
-    Column {
-        Row(Modifier.fillMaxWidth().padding(24.dp, 24.dp, 24.dp, 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-            Cap("Cash flow · tap for details", color = L.text)
-            SegmentedChoice(
-                labels = listOf("Day", "Week", "Month"),
-                selected = when (mode) { FLOW_WEEK -> 1; FLOW_MONTH -> 2; else -> 0 },
-                onSelect = { onMode(when (it) { 1 -> FLOW_WEEK; 2 -> FLOW_MONTH; else -> FLOW_DAY }) },
-                compact = true
-            )
-        }
-        Hairline()
-        rows.forEach { row ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onOpen(row.label, row.range.first, row.range.second) }
-                    .padding(24.dp, 13.dp), verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(row.label, color = L.text, fontSize = 15.sp, maxLines = 1)
-                    Text(row.date, color = L.muted.copy(alpha = 0.72f), fontSize = 11.sp, maxLines = 1)
-                }
-                Num(
-                    if (row.value > 0.004) "+" + inr(row.value) else if (row.value < -0.004) "−" + inr(row.value) else inr(0.0),
-                    size = 14.sp,
-                    color = if (row.value > 0.004) L.green else if (row.value < -0.004) L.red else L.muted
-                )
-                Text("  ›", color = L.muted, fontSize = 18.sp)
-            }
-            Hairline()
-        }
-    }
-}
-
-/** Everything logged in a chosen day or month. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PeriodSheet(label: String, from: Long, to: Long, vm: MainViewModel, onDismiss: () -> Unit) {
-    val txns by vm.txns.collectAsState()
-    val accs by vm.orderedAccounts.collectAsState()
-    val people by vm.peopleNames.collectAsState()
-    val names = remember(accs) { accs.associate { it.id to it.name } }
-    val list = txns.filter { it.date >= from && it.date < to }
-    val out = list.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
-    val inc = list.filter { it.type == "INCOME" }.sumOf { it.amount }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
-        containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
-    ) {
-        Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Cap(label, color = L.text)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SummaryBox("Expense", inr(out), L.text, label, Modifier.weight(1f))
-                SummaryBox("Income", inr(inc), L.green, label, Modifier.weight(1f))
-                SummaryBox("Net", inrS(inc - out), L.text, label, Modifier.weight(1f))
             }
         }
         Spacer(Modifier.height(8.dp))
-        Hairline()
-        LazyColumn(Modifier.heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-            if (list.isEmpty()) item { Text("Nothing logged.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp)) }
-            items(list, key = { it.id }) { t ->
-                PeriodLine(t, names, people, onClick = {
-                    if (!t.type.startsWith("PERSON")) { onDismiss(); vm.edit(t) }
-                })
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { days.forEach { Text(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH).format(it).take(1), Modifier.weight(1f), color = L.muted, fontSize = 11.sp, textAlign = TextAlign.Center) } }
+        Spacer(Modifier.height(8.dp))
+        Text("${inrS(total)} in this 7-day window · tap a bar for that day", color = L.muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+fun TrendChart(series: List<Pair<String, Double>>) {
+    val vals = series.map { it.second }
+    val min = vals.minOrNull() ?: 0.0; val mx = vals.maxOrNull() ?: 1.0; val range = (mx - min).takeIf { it > 0 } ?: 1.0
+    Column {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(120.dp)) {
+            val step = size.width / (vals.size - 1).coerceAtLeast(1)
+            val pts = vals.mapIndexed { i, v -> androidx.compose.ui.geometry.Offset(i * step, (size.height - ((v - min) / range * size.height).toFloat())) }
+            for (i in 0 until pts.lastIndex) drawLine(L.accent, pts[i], pts[i + 1], strokeWidth = 3f)
+            pts.forEach { drawCircle(L.accent, 4f, it) }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            listOf(series.first().first, series[series.size / 2].first, series.last().first).forEach { Text(it, color = L.muted, fontSize = 10.sp) }
         }
     }
 }
 
 @Composable
-private fun SummaryBox(label: String, value: String, tint: Color, date: String, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(13.dp)
-    Column(
-        modifier.heightIn(min = 88.dp).clip(shape).background(L.bg)
-            .border(1.dp, L.border, shape).padding(12.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Cap(label, color = L.muted)
-        Num(value, size = 15.sp, color = tint)
-        Text(date, color = L.muted.copy(alpha = 0.65f), fontSize = 10.sp, maxLines = 1)
-    }
-}
-
-@Composable
-private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, String>, onClick: () -> Unit) {
-    val who = people[t.personId]
-    val title = when (t.type) {
-        "TRANSFER" -> "Transfer"
-        "PERSON_OUT" -> "Lent to ${who ?: "someone"}"
-        "PERSON_IN" -> "Received from ${who ?: "someone"}"
-        "PERSON_ADJ" -> "${who ?: "Someone"} paid for you"
-        else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
-    }
-    val sub = listOfNotNull(
-        dayLabel(t.date), t.merchant.takeIf { it.isNotBlank() && it != title },
-        if (t.type.startsWith("PERSON") || t.type == "TRANSFER") null else t.category, names[t.accountId]
-    ).joinToString(" · ")
-    Column {
-        Row(Modifier.fillMaxWidth().padding(24.dp, 12.dp).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-            when {
-                t.type == "TRANSFER" -> HeadTile("Transfer", 40.dp, stored = "swap")
-                t.type.startsWith("PERSON") -> HeadTile(who ?: "People", 40.dp, stored = "person")
-                else -> HeadTile(t.category, 40.dp)
+fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (CashBucket) -> Unit) {
+    val now = LocalDate.now()
+    val rows = remember(txns, mode, now) {
+        val build: (String, Long, Long) -> CashBucket = { label, a, b ->
+            val r = txns.filter { inRange(it.date, a, b) }
+            val inflow = r.filter(::isIncomeTxn).sumOf { it.amount }
+            val outflow = r.filter(::isSpendTxn).sumOf { it.myAmount }
+            CashBucket(label, a, b, inflow - outflow, inflow, outflow)
+        }
+        when (mode) {
+            FLOW_WEEK -> (5 downTo 0).map { ago ->
+                val end = now.minusWeeks(ago.toLong()).with(java.time.DayOfWeek.SUNDAY); val start = end.minusDays(6)
+                val a = dayMillis(start); val b = dayMillis(end.plusDays(1))
+                build(if (ago == 0) "This week" else if (ago == 1) "Last week" else DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH).format(start), a, b)
             }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                Text(title, color = L.text, fontSize = 15.sp, maxLines = 1)
-                Text(sub, color = L.muted, fontSize = 12.sp, maxLines = 1)
+            FLOW_MONTH -> (5 downTo 0).map { ago ->
+                val m = now.minusMonths(ago.toLong()); val start = m.withDayOfMonth(1); val end = m.withDayOfMonth(m.lengthOfMonth())
+                build(if (ago == 0) "This month" else if (ago == 1) "Last month" else DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH).format(m), dayMillis(start), dayMillis(end.plusDays(1)))
             }
-            Spacer(Modifier.width(10.dp))
-            when (t.type) {
-                "INCOME", "PERSON_IN" -> Num("+" + inr(t.amount), color = L.green)
-                "EXPENSE", "PERSON_OUT" -> Num("−" + inr(t.amount))
-                else -> Num(inr(t.amount), color = L.muted)
+            else -> (6 downTo 0).map { ago ->
+                val d = now.minusDays(ago.toLong())
+                build(if (ago == 0) "Today" else if (ago == 1) "Yesterday" else DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH).format(d), dayMillis(d), dayMillis(d.plusDays(1)))
             }
         }
-        Hairline(Modifier.padding(start = 74.dp))
     }
-}
-
-@Composable
-fun Ranked(title: String, rows: List<Pair<String, Double>>, limit: Int = 8, heads: Boolean = false) {
     Column {
-        Cap(title, Modifier.padding(24.dp, 28.dp, 24.dp, 8.dp), color = L.text)
+        Row(Modifier.fillMaxWidth().padding(24.dp, 24.dp, 24.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) { Cap("Cash flow", color = L.text); Text("Tap a row for details", color = L.muted, fontSize = 12.sp) }
+            SegmentedChoice(labels = listOf("Day", "Week", "Month"), selected = when (mode) { FLOW_WEEK -> 1; FLOW_MONTH -> 2; else -> 0 }, onSelect = { onMode(when (it) { 1 -> FLOW_WEEK; 2 -> FLOW_MONTH; else -> FLOW_DAY }) }, compact = true)
+        }
         Hairline()
-        if (rows.isEmpty()) Text("No data in this period", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 14.dp))
-        val max = rows.maxOfOrNull { it.second } ?: 1.0
-        rows.take(limit).forEach { (n, v) ->
-            Column(Modifier.padding(24.dp, 12.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        if (heads) { HeadTile(n, 30.dp); Spacer(Modifier.width(12.dp)) }
-                        Text(n, color = L.text, fontSize = 15.sp, maxLines = 1)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Num(inr(v), size = 14.sp)
+        rows.forEach { row ->
+            val maxBar = max(row.inflow, row.outflow).takeIf { it > 0 } ?: 1.0
+            Column(Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 24.dp, vertical = 12.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(row.label, color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    Num(inrS(row.net), size = 14.sp, color = if (row.net >= 0) L.green else L.red)
+                    Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
                 }
-                Spacer(Modifier.height(8.dp))
-                Box(Modifier.fillMaxWidth().height(1.dp).background(L.border)) {
-                    Box(Modifier.fillMaxWidth((v / max).toFloat().coerceIn(0f, 1f)).fillMaxHeight().background(L.text))
-                }
+                Spacer(Modifier.height(8.dp)); ThinProgress(row.outflow, maxBar, height = 4.dp, fill = L.text.copy(alpha = 0.85f))
+                Spacer(Modifier.height(4.dp)); ThinProgress(row.inflow, maxBar, height = 4.dp, fill = L.green.copy(alpha = 0.85f))
             }
             Hairline()
         }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, vm: MainViewModel, onDismiss: () -> Unit) {
+    var sort by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf("NEWEST") }
+    var flow by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf("ALL") }
+    var accountFilter by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableLongStateOf(0L) }
+    var headFilter by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(request.head ?: "") }
+    var merchantFilter by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(request.merchant ?: "") }
+
+    val base = remember(txns, request) {
+        txns.filter { inRange(it.date, request.from, request.to) }.filter { t ->
+            if (request.kind == DrillKind.WEEKLY_RHYTHM) return@filter isSpendTxn(t)
+            isSpendTxn(t) || isIncomeTxn(t) || isAdjustmentTxn(t)
+        }
+    }
+    val accounts = remember(base, names) { base.map { it.accountId }.distinct().mapNotNull { id -> names[id]?.let { id to it } }.sortedBy { it.second } }
+    val heads = remember(base) { base.map { it.category }.filter { it.isNotBlank() }.distinct().sorted() }
+    val merchants = remember(base) { base.map { it.merchant.trim() }.filter { it.isNotBlank() }.distinct().sorted() }
+
+    val filtered = remember(base, sort, flow, accountFilter, headFilter, merchantFilter, request) {
+        base.asSequence()
+            .filter { t -> request.day == null || t.date == request.day }
+            .filter { t -> request.head == null || t.category == request.head }
+            .filter { t -> request.merchant == null || t.merchant.trim() == request.merchant }
+            .filter { t -> request.tag == null || t.tag.trim() == request.tag }
+            .filter { t -> accountFilter == 0L || t.accountId == accountFilter || t.toAccountId == accountFilter }
+            .filter { t -> headFilter.isBlank() || t.category == headFilter }
+            .filter { t -> merchantFilter.isBlank() || t.merchant.trim() == merchantFilter }
+            .filter { t -> when (flow) { "IN" -> t.type == "INCOME"; "OUT" -> t.type == "EXPENSE"; "ADJ" -> isAdjustmentTxn(t); else -> true } }
+            .let { seq -> when (sort) { "OLDEST" -> seq.sortedBy { it.date }; "HIGH" -> seq.sortedByDescending { abs(if (it.type == "INCOME") it.amount else it.myAmount) }; "LOW" -> seq.sortedBy { abs(if (it.type == "INCOME") it.amount else it.myAmount) }; else -> seq.sortedByDescending { it.date } } }
+            .toList()
+    }
+    val spent = filtered.filter(::isSpendTxn).sumOf { it.myAmount }
+    val got = filtered.filter(::isIncomeTxn).sumOf { it.amount }
+    val adj = filtered.filter(::isAdjustmentTxn).sumOf { if (it.type == "INCOME") it.amount else -it.amount }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = L.bg, dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)) }) {
+        LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
+            item {
+                Text(request.title, color = L.text, fontSize = 22.sp, fontWeight = FontWeight.Light)
+                Text(request.subtitle, color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SummaryBox("In", inrS(got), L.green, Modifier.weight(1f))
+                    SummaryBox("Out", inrS(spent), L.red, Modifier.weight(1f))
+                    SummaryBox("Net", inrS(got - spent + adj), if (got - spent + adj >= 0) L.green else L.red, Modifier.weight(1f))
+                }
+                if (adj != 0.0) { Spacer(Modifier.height(8.dp)); Text("Adjustments net ${inrS(adj)} · excluded from spend analytics.", color = L.muted, fontSize = 12.sp) }
+                Spacer(Modifier.height(12.dp))
+                DrillFilters(sort, { sort = it }, flow, { flow = it }, accounts, accountFilter, { accountFilter = it }, heads, headFilter, { headFilter = it }, merchants, merchantFilter, { merchantFilter = it }, lockHead = request.head != null, lockMerchant = request.merchant != null)
+                Spacer(Modifier.height(10.dp))
+            }
+            if (request.kind == DrillKind.DAILY_AVERAGE) item { DailyAverageDetail(base, request.from, request.to) }
+            if (request.kind == DrillKind.WEEKLY_RHYTHM) item { WeeklyRhythmDetail(base) }
+            if (filtered.isEmpty()) item { Text("Nothing matches these filters.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
+            items(filtered, key = { it.id }) { t -> PeriodLine(t, names, people) { onDismiss(); if (!t.type.startsWith("PERSON")) vm.edit(t) } }
+        }
+    }
+}
+
+@Composable
+private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, onFlow: (String) -> Unit, accounts: List<Pair<Long, String>>, account: Long, onAccount: (Long) -> Unit, heads: List<String>, head: String, onHead: (String) -> Unit, merchants: List<String>, merchant: String, onMerchant: (String) -> Unit, lockHead: Boolean, lockMerchant: Boolean) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑").forEach { (k, l) -> Chip(l, sort == k) { onSort(k) } } }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("ALL" to "All", "IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments").forEach { (k, l) -> Chip(l, flow == k) { onFlow(k) } } }
+        if (accounts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All accounts", account == 0L) { onAccount(0L) }; accounts.forEach { (id, name) -> Chip(name, account == id) { onAccount(id) } } }
+        if (!lockHead && heads.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All heads", head.isBlank()) { onHead("") }; heads.take(12).forEach { h -> Chip(h, head == h) { onHead(h) } } }
+        if (!lockMerchant && merchants.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All merchants", merchant.isBlank()) { onMerchant("") }; merchants.take(12).forEach { m -> Chip(m, merchant == m) { onMerchant(m) } } }
+    }
+}
+
+@Composable
+private fun DailyAverageDetail(items: List<Txn>, from: Long, to: Long) {
+    val days = items.filter(::isSpendTxn).groupBy { it.date }.map { (d, list) -> d to list.sumOf { it.myAmount } }.sortedByDescending { it.second }
+    val active = days.size.coerceAtLeast(1); val total = days.sumOf { it.second }
+    Column(Modifier.padding(bottom = 12.dp)) {
+        Text("Average ${inrS(total / active)} across $active active day${if (active == 1) "" else "s"} in ${rangeText(from, to)}.", color = L.muted, fontSize = 12.sp)
+        Spacer(Modifier.height(8.dp))
+        days.take(5).forEach { (d, v) -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(shortDate(d), color = L.text, fontSize = 13.sp, modifier = Modifier.weight(1f)); Num(inrS(v), size = 13.sp, color = L.red) } }
+        Hairline(Modifier.padding(top = 8.dp))
+    }
+}
+
+@Composable
+private fun WeeklyRhythmDetail(items: List<Txn>) {
+    val byDay = (1..7).map { dow ->
+        val label = DateTimeFormatter.ofPattern("EEEE", Locale.ENGLISH).format(java.time.DayOfWeek.of(dow))
+        val v = items.filter(::isSpendTxn).filter { Instant.ofEpochMilli(it.date).atZone(ZoneId.systemDefault()).dayOfWeek.value == dow }.sumOf { it.myAmount }
+        label to v
+    }
+    val maxV = byDay.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: 1.0
+    Column(Modifier.padding(bottom = 12.dp)) {
+        byDay.forEach { (label, v) -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(label.take(3), color = L.muted, fontSize = 12.sp, modifier = Modifier.width(34.dp)); ThinProgress(v, maxV, modifier = Modifier.weight(1f), height = 5.dp); Spacer(Modifier.width(10.dp)); Num(inrS(v), size = 12.sp) } }
+        Hairline(Modifier.padding(top = 8.dp))
+    }
+}
+
+@Composable
+private fun SummaryBox(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Column(modifier.clip(RoundedCornerShape(12.dp)).background(L.surface).padding(horizontal = 12.dp, vertical = 10.dp)) { Cap(label); Spacer(Modifier.height(4.dp)); Num(value, size = 15.sp, color = color) }
+}
+
+@Composable
+private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, String>, onOpen: () -> Unit) {
+    val amount = if (t.type == "INCOME") t.amount else -t.myAmount
+    val who = people[t.personId]
+    val label = when (t.type) { "TRANSFER" -> "${names[t.accountId] ?: "Account"} → ${t.toAccountId?.let { names[it] } ?: "Account"}"; else -> listOfNotNull(t.merchant.trim().ifBlank { t.category }.ifBlank { "Entry" }, who).joinToString(" · ") }
+    val detail = buildList { add(shortDate(t.date)); if (t.type != "TRANSFER") add(t.category); names[t.accountId]?.let { add(it) }; if (t.excludeFromBudget) add("Adjustment") }.joinToString(" · ")
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(label, color = L.text, fontSize = 14.sp, maxLines = 1); Text(detail, color = L.muted, fontSize = 12.sp, maxLines = 1) }
+        Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.text })
+    }
+    Hairline()
+}
+
+@Composable
+fun Ranked(title: String, rows: List<Pair<String, Double>>, heads: Boolean = false, onClick: ((String) -> Unit)? = null) {
+    val top = rows.take(8); val maxV = top.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: 1.0
+    Column {
+        Cap(title, Modifier.padding(24.dp, 24.dp, 24.dp, 12.dp), color = L.text)
+        if (top.isEmpty()) Text("No data yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        top.forEach { (name, v) ->
+            Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick(name) } else Modifier).padding(horizontal = 24.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (heads) { HeadTile(name, 30); Spacer(Modifier.width(12.dp)) }
+                Column(Modifier.weight(1f)) { Text(name, color = L.text, fontSize = 14.sp, maxLines = 1); Spacer(Modifier.height(6.dp)); ThinProgress(v, maxV, height = 3.dp) }
+                Spacer(Modifier.width(12.dp)); Num(inrS(v), size = 14.sp)
+                if (onClick != null) Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
+            }
+        }
+        Spacer(Modifier.height(12.dp)); Hairline()
     }
 }

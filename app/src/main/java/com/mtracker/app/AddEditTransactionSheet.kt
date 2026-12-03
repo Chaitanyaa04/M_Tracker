@@ -111,7 +111,7 @@ private fun ForPersonRow(
         Column(Modifier.weight(1f)) {
             Text(name, color = L.text, fontSize = 15.sp, maxLines = 1)
             Text(
-                if (!selected) "Tap to include" else if (noteOnly) "Noted · no dues" else "Owes ${inr(share)}",
+                if (!selected) "Tap to include" else if (noteOnly) "Noted only · no dues" else "Owes ${inr(share)}",
                 color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 1
             )
         }
@@ -156,7 +156,7 @@ fun ForSheet(
             ) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Cap("For this expense", color = L.accent)
+                        Cap("Split & people", color = L.accent)
                         Text("Who's involved?", color = L.text, fontSize = 21.sp, fontWeight = FontWeight.SemiBold)
                     }
                     Box(
@@ -169,29 +169,17 @@ fun ForSheet(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(L.bg)
                         .border(1.dp, L.border, RoundedCornerShape(13.dp)).padding(4.dp)
                 ) {
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                            .background(if (justMe) L.accent else Color.Transparent)
-                            .clickable(enabled = !justMe) { onJustMe() }.padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Me", color = if (justMe) L.onAccent else L.text, fontSize = 12.sp)
-                    }
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                            .background(if (noteOnly) L.accent else Color.Transparent)
-                            .clickable(enabled = !noteOnly) { onNoteOnly() }.padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Note", color = if (noteOnly) L.onAccent else L.text, fontSize = 12.sp)
-                    }
-                    Box(
-                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
-                            .background(if (owes) L.accent else Color.Transparent)
-                            .clickable(enabled = !owes) { onWithPeople() }.padding(vertical = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("Owe", color = if (owes) L.onAccent else L.text, fontSize = 12.sp)
+                    listOf(
+                        Triple("Just me", justMe, onJustMe),
+                        Triple("Noted only", noteOnly, onNoteOnly),
+                        Triple("With people", owes, onWithPeople)
+                    ).forEach { (label, active, action) ->
+                        Box(
+                            Modifier.weight(1f).clip(RoundedCornerShape(10.dp))
+                                .background(if (active) L.accent else Color.Transparent)
+                                .clickable { action() }.padding(vertical = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) { Text(label, color = if (active) L.onAccent else L.text, fontSize = 12.sp, maxLines = 1) }
                     }
                 }
 
@@ -200,6 +188,7 @@ fun ForSheet(
                     else "Bill ${inr(total)} · you pay ${inr(yourShare.coerceAtLeast(0.0))}",
                     size = 13.sp, color = L.muted
                 )
+                if (owes && selected.isEmpty()) Text("Pick at least one person, or use Just me / Noted only.", color = L.muted, fontSize = 12.sp)
 
                 if (groups.isNotEmpty() || trips.isNotEmpty()) {
                     Cap("Filter people · link event", color = L.muted)
@@ -219,7 +208,7 @@ fun ForSheet(
                             }
                         }
                     }
-                    Text("Groups only narrow names. Events only link the entry.", color = L.muted, fontSize = 12.sp)
+                    Text("Groups narrow this list. Events tag the entry; they don't split it.", color = L.muted, fontSize = 12.sp)
                 }
 
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -252,7 +241,7 @@ fun ForSheet(
                     Text(
                         when {
                             justMe -> "Done"
-                            selected.isEmpty() -> "Done · just me"
+                            selected.isEmpty() -> if (owes) "Select people" else "Done · just me"
                             noteOnly -> "Done · note ${selected.size}"
                             else -> "Done · ${selected.size}"
                         },
@@ -1059,22 +1048,18 @@ fun AddEditTransactionSheet(
         selected = peopleSel, mode = forMode, groupFilter = groupFilter, tripId = tripId,
         total = baseTotal, yourShare = yourShare, shareOf = { id -> shareOf(id) },
         onToggle = { id ->
-            if (id in peopleSel) {
-                peopleSel = peopleSel - id
-                if (peopleSel.isEmpty()) forMode = ForMode.ME
-            } else {
-                peopleSel = peopleSel + id
-                if (forMode == ForMode.ME) forMode = ForMode.OWES
-            }
+            peopleSel = if (id in peopleSel) peopleSel - id else peopleSel + id
+            shares = shares - id
+            if (peopleSel.isEmpty()) forMode = ForMode.ME else if (forMode == ForMode.ME) forMode = ForMode.OWES
         },
         onJustMe = { forMode = ForMode.ME; peopleSel = emptySet(); shares = emptyMap(); groupFilter = 0L },
         onNoteOnly = { forMode = ForMode.NOTE },
         onWithPeople = { forMode = ForMode.OWES },
         onGroup = { groupFilter = it },
         onTrip = { tripId = it },
-        onAddPerson = { addingPerson = true },
+        onAddPerson = { showFor = false; addingPerson = true },
         onDismiss = {
-            if (peopleSel.isEmpty()) forMode = ForMode.ME
+            if (peopleSel.isEmpty() && forMode == ForMode.OWES) forMode = ForMode.ME
             showFor = false
         }
     )

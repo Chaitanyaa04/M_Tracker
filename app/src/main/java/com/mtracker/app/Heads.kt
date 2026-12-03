@@ -247,9 +247,25 @@ fun HeadStrip(
     names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit,
     limit: Int = 15
 ) {
+    val shown = names.take(limit)
+    val scroll = rememberScrollState()
+    val selectedIdx = shown.indexOf(selected)
+    androidx.compose.runtime.LaunchedEffect(selected, shown) {
+        if (selectedIdx > 2) scroll.animateScrollTo((selectedIdx * 68).coerceAtMost(scroll.maxValue))
+        else if (selectedIdx >= 0) scroll.animateScrollTo(0)
+    }
     Row(verticalAlignment = Alignment.Top) {
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            names.take(limit).forEach { n -> HeadChoice(n, n == selected, Modifier.width(66.dp)) { onPick(n) } }
+        Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            shown.forEach { n ->
+                val isSel = n == selected
+                Box(
+                    Modifier.clip(RoundedCornerShape(16.dp))
+                        .background(if (isSel) L.accent.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
+                        .then(if (isSel) Modifier.border(1.dp, L.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)) else Modifier)
+                ) {
+                    HeadChoice(n, isSel, Modifier.width(66.dp)) { onPick(n) }
+                }
+            }
         }
         Box(Modifier.padding(top = 12.dp)) { PinnedMore(onMore, 52.dp) }
     }
@@ -365,7 +381,7 @@ fun HeadsSheet(
     var q by remember { mutableStateOf("") }
     var creating by remember { mutableStateOf(false) }
     LaunchedEffect(initialKind) { kind = initialKind; q = "" }   // a new intent can replace the pending draft
-    val list = heads.filter { it.kind == kind }
+    val list = heads.filter { it.kind == kind && it.name != "Adjustment" }
     val names = list.map { it.name }
     val shown = list.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }.map { it.name }
     // "Other" stays last so it never crowds the common heads.
