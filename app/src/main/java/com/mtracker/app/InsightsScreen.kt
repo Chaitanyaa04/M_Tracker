@@ -428,36 +428,36 @@ private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, o
         }
         if (accounts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("All accounts", account == 0L, enabled = accounts.size > 0) { onAccount(0L) }
-                .font(Interpretation(12.sp))
+                
                 .background(account == 0L ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                 .textColor(account == 0L ? L.onAccent : L.text)
             accounts.forEach { (id, name) ->
                 Chip(name, account == id, enabled = accounts.size > 0) { onAccount(id) }
-                    .font(Interpretation(12.sp))
+                    
                     .background(account == id ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                     .textColor(account == id ? L.onAccent : L.text)
             }
         }
         if (!lockHead && heads.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("All heads", head.isBlank(), enabled = heads.size > 0) { onHead("") }
-                .font(Interpretation(12.sp))
+                
                 .background(head.isBlank() ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                 .textColor(head.isBlank() ? L.onAccent : L.text)
             heads.take(12).forEach { h ->
                 Chip(h, head == h, enabled = heads.size > 0) { onHead(h) }
-                    .font(Interpretation(12.sp))
+                    
                     .background(head == h ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                     .textColor(head == h ? L.onAccent : L.text)
             }
         }
         if (!lockMerchant && merchants.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Chip("All merchants", merchant.isBlank(), enabled = merchants.size > 0) { onMerchant("") }
-                .font(Interpretation(12.sp))
+                
                 .background(merchant.isBlank() ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                 .textColor(merchant.isBlank() ? L.onAccent : L.text)
             merchants.take(12).forEach { m ->
                 Chip(m, merchant == m, enabled = merchants.size > 0) { onMerchant(m) }
-                    .font(Interpretation(12.sp))
+                    
                     .background(merchant == m ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
                     .textColor(merchant == m ? L.onAccent : L.text)
             }
