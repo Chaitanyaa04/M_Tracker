@@ -289,7 +289,6 @@ class Repository(private val db: AppDatabase) {
 
     private fun isOldSuspenseAdjustment(t: Txn): Boolean {
         if (t.category != "Suspense" || !t.excludeFromBudget) return false
-        if (t.appPackage == "balance.adjust") return true
         val text = "${t.merchant} ${t.note}".lowercase()
         return "balance adjust" in text || "adjusted to current balance" in text
     }

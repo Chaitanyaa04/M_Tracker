@@ -162,8 +162,8 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         item {
             Row(Modifier.padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 InsightCard("Daily average", inrS(avg), Modifier.weight(1f)) { drill = DrillRequest(DrillKind.DAILY_AVERAGE, "Daily average", periodLabel, lo, hi) }
-                InsightCard("Biggest day", busiest?.let { dayHeading(it.key) to inrS(it.value) } ?: "—", Modifier.weight(1f)) {
-                    busiest?.let { drill = DrillRequest(DrillKind.BIGGEST_DAY, "Biggest day", dayHeading(it.key), it.key, it.key + 86_400_000L, day = it.key) }
+                InsightCard("Biggest day", busiest?.let { b -> Pair(dayHeading(b.key), inrS(b.value)) } ?: "—", Modifier.weight(1f)) {
+                    busiest?.let { b -> drill = DrillRequest(DrillKind.BIGGEST_DAY, "Biggest day", dayHeading(b.key), b.key, b.key + 86_400_000L, day = b.key) }
                 }
             }
         }
@@ -297,7 +297,7 @@ fun TrendChart(series: List<Pair<String, Double>>) {
 }
 
 @Composable
-fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (CashBucket) -> Unit) {
+private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: (CashBucket) -> Unit) {
     val now = LocalDate.now()
     val rows = remember(txns, mode, now) {
         val build: (String, Long, Long) -> CashBucket = { label, a, b ->

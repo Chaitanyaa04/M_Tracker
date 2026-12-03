@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -157,8 +158,8 @@ private fun AddCard(onClick: () -> Unit) {
 }
 
 @Composable
-private fun Stat(label: String, value: String) {
-    Column { Cap(label); Spacer(Modifier.height(4.dp)); Num(value, size = 15.sp) }
+private fun Stat(label: String, value: String, valueColor: androidx.compose.ui.graphics.Color = L.text) {
+    Column { Cap(label); Spacer(Modifier.height(4.dp)); Num(value, size = 15.sp, color = valueColor) }
 }
 
 @OptIn(ExperimentalFoundationApi::class)
