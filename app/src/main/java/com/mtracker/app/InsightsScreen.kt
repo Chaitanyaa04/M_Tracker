@@ -308,18 +308,23 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
             CashBucket(label, a, b, inflow - outflow, inflow, outflow)
         }
         when (mode) {
-            FLOW_WEEK -> (5 downTo 0).map { ago ->
+            FLOW_WEEK -> (0 to 5).map { ago ->
                 val end = now.minusWeeks(ago.toLong()).with(java.time.DayOfWeek.SUNDAY); val start = end.minusDays(6)
                 val a = dayMillis(start); val b = dayMillis(end.plusDays(1))
-                build(if (ago == 0) "This week" else if (ago == 1) "Last week" else DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH).format(start), a, b)
+                val dateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+                val periodLabel = if (ago == 0) "This week" else if (ago == 1) "Last week" else "Week of $dateFormat.format(start) - ${dateFormat.format(end.minusDays(1))}"
+                build(periodLabel, a, b)
             }
-            FLOW_MONTH -> (5 downTo 0).map { ago ->
+            FLOW_MONTH -> (0 to 5).map { ago ->
                 val m = now.minusMonths(ago.toLong()); val start = m.withDayOfMonth(1); val end = m.withDayOfMonth(m.lengthOfMonth())
-                build(if (ago == 0) "This month" else if (ago == 1) "Last month" else DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH).format(m), dayMillis(start), dayMillis(end.plusDays(1)))
+                val dateFormat = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+                val periodLabel = if (ago == 0) "This month" else if (ago == 1) "Last month" else "${dateFormat.format(start)} - ${dateFormat.format(end.minusDays(1))}"
+                build(periodLabel, dayMillis(start), dayMillis(end.plusDays(1)))
             }
-            else -> (6 downTo 0).map { ago ->
+            else -> (0 to 6).map { ago ->
                 val d = now.minusDays(ago.toLong())
-                build(if (ago == 0) "Today" else if (ago == 1) "Yesterday" else DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH).format(d), dayMillis(d), dayMillis(d.plusDays(1)))
+                val periodLabel = if (ago == 0) "Today" else if (ago == 1) "Yesterday" else "${d}"
+                build(periodLabel, dayMillis(d), dayMillis(d.plusDays(1)))
             }
         }
     }
@@ -338,7 +343,6 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
                     Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
                 }
                 Spacer(Modifier.height(8.dp)); ThinProgress(row.outflow, maxBar, height = 4.dp, fill = L.text.copy(alpha = 0.85f))
-                Spacer(Modifier.height(4.dp)); ThinProgress(row.inflow, maxBar, height = 4.dp, fill = L.green.copy(alpha = 0.85f))
             }
             Hairline()
         }
@@ -407,11 +411,59 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
 @Composable
 private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, onFlow: (String) -> Unit, accounts: List<Pair<Long, String>>, account: Long, onAccount: (Long) -> Unit, heads: List<String>, head: String, onHead: (String) -> Unit, merchants: List<String>, merchant: String, onMerchant: (String) -> Unit, lockHead: Boolean, lockMerchant: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑").forEach { (k, l) -> Chip(l, sort == k) { onSort(k) } } }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { listOf("ALL" to "All", "IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments").forEach { (k, l) -> Chip(l, flow == k) { onFlow(k) } } }
-        if (accounts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All accounts", account == 0L) { onAccount(0L) }; accounts.forEach { (id, name) -> Chip(name, account == id) { onAccount(id) } } }
-        if (!lockHead && heads.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All heads", head.isBlank()) { onHead("") }; heads.take(12).forEach { h -> Chip(h, head == h) { onHead(h) } } }
-        if (!lockMerchant && merchants.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) { Chip("All merchants", merchant.isBlank()) { onMerchant("") }; merchants.take(12).forEach { m -> Chip(m, merchant == m) { onMerchant(m) } } }
+        // Filter pills with active state and improved visual design
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑").forEach { (k, l) ->
+                Chip(l, sort == k, enabled = sort != null) { onSort(k) }
+                    .font(Interpretation(12.sp))
+                    .background(sort == k ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                    .textColor(sort == k ? L.onAccent : L.text)
+            }
+        }
+        // Flow chips with active state
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("ALL" to "All", "IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments").forEach { (k, l) ->
+                Chip(l, flow == k, enabled = flow != null) { onFlow(k) }
+                    .font(Interpretation(12.sp))
+                    .background(flow == k ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                    .textColor(flow == k ? L.onAccent : L.text)
+        }
+        if (accounts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("All accounts", account == 0L, enabled = accounts.size > 0) { onAccount(0L) }
+                .font(Interpretation(12.sp))
+                .background(account == 0L ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                .textColor(account == 0L ? L.onAccent : L.text)
+            accounts.forEach { (id, name) ->
+                Chip(name, account == id, enabled = accounts.size > 0) { onAccount(id) }
+                    .font(Interpretation(12.sp))
+                    .background(account == id ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                    .textColor(account == id ? L.onAccent : L.text)
+            }
+        }
+        if (!lockHead && heads.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("All heads", head.isBlank(), enabled = heads.size > 0) { onHead("") }
+                .font(Interpretation(12.sp))
+                .background(head.isBlank() ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                .textColor(head.isBlank() ? L.onAccent : L.text)
+            heads.take(12).forEach { h ->
+                Chip(h, head == h, enabled = heads.size > 0) { onHead(h) }
+                    .font(Interpretation(12.sp))
+                    .background(head == h ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                    .textColor(head == h ? L.onAccent : L.text)
+            }
+        }
+        if (!lockMerchant && merchants.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Chip("All merchants", merchant.isBlank(), enabled = merchants.size > 0) { onMerchant("") }
+                .font(Interpretation(12.sp))
+                .background(merchant.isBlank() ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                .textColor(merchant.isBlank() ? L.onAccent : L.text)
+            merchants.take(12).forEach { m ->
+                Chip(m, merchant == m, enabled = merchants.size > 0) { onMerchant(m) }
+                    .font(Interpretation(12.sp))
+                    .background(merchant == m ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
+                    .textColor(merchant == m ? L.onAccent : L.text)
+            }
+        }
     }
 }
 
@@ -450,11 +502,26 @@ private fun SummaryBox(label: String, value: String, color: Color, modifier: Mod
 private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, String>, onOpen: () -> Unit) {
     val amount = if (t.type == "INCOME") t.amount else -t.myAmount
     val who = people[t.personId]
-    val label = when (t.type) { "TRANSFER" -> "${names[t.accountId] ?: "Account"} → ${t.toAccountId?.let { names[it] } ?: "Account"}"; else -> listOfNotNull(t.merchant.trim().ifBlank { t.category }.ifBlank { "Entry" }, who).joinToString(" · ") }
-    val detail = buildList { add(shortDate(t.date)); if (t.type != "TRANSFER") add(t.category); names[t.accountId]?.let { add(it) }; if (t.excludeFromBudget) add("Adjustment") }.joinToString(" · ")
-    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(label, color = L.text, fontSize = 14.sp, maxLines = 1); Text(detail, color = L.muted, fontSize = 12.sp, maxLines = 1) }
-        Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.text })
+    val isPerson = t.type.startsWith("PERSON")
+    val title = when (t.type) {
+        "TRANSFER" -> "Transfer"
+        "PERSON_OUT" -> "Lent to ${who ?: "someone"}"
+        "PERSON_IN" -> "Received from ${who ?: "someone"}"
+        "PERSON_ADJ" -> "${who ?: "Someone"} paid for you"
+        else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
+    }
+    // Minimal tile design keeping the head category tile on left
+    Row(Modifier.fillMaxWidth().clickable(onOpen = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Head category tile on left (minimal version)
+        HeadTile(t.category, 36.dp, stored = "minimal")
+        Spacer(Modifier.width(8.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = L.text, fontSize = 14.sp, maxLines = 1)
+            Spacer(Modifier.height(1.dp))
+            Text(sub, color = L.muted, fontSize = 11.sp, maxLines = 1)
+        }
+        Spacer(Modifier.width(8.dp))
+        Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.muted })
     }
     Hairline()
 }
