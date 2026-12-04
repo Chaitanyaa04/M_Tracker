@@ -3,8 +3,10 @@
 import android.app.DatePickerDialog
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -13,7 +15,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.ArrowDropDown
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -353,10 +359,10 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
 @Composable
 private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, String>, people: Map<Long, String>, vm: MainViewModel, onDismiss: () -> Unit) {
     var sort by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf("NEWEST") }
-    var flow by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf("ALL") }
-    var accountFilter by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableLongStateOf(0L) }
-    var headFilter by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(request.head ?: "") }
-    var merchantFilter by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(request.merchant ?: "") }
+    var selectedFlows by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<String>()) }
+    var selectedAccounts by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<Long>()) }
+    var selectedHeads by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<String>()) }
+    var selectedMerchants by rememberSaveable(request.title, request.from, request.to, request.kind.name) { mutableStateOf(listOf<String>()) }
 
     val base = remember(txns, request) {
         txns.filter { inRange(it.date, request.from, request.to) }.filter { t ->
@@ -368,16 +374,16 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
     val heads = remember(base) { base.map { it.category }.filter { it.isNotBlank() }.distinct().sorted() }
     val merchants = remember(base) { base.map { it.merchant.trim() }.filter { it.isNotBlank() }.distinct().sorted() }
 
-    val filtered = remember(base, sort, flow, accountFilter, headFilter, merchantFilter, request) {
+    val filtered = remember(base, sort, selectedFlows, selectedAccounts, selectedHeads, selectedMerchants, request) {
         base.asSequence()
             .filter { t -> request.day == null || t.date == request.day }
             .filter { t -> request.head == null || t.category == request.head }
             .filter { t -> request.merchant == null || t.merchant.trim() == request.merchant }
             .filter { t -> request.tag == null || t.tag.trim() == request.tag }
-            .filter { t -> accountFilter == 0L || t.accountId == accountFilter || t.toAccountId == accountFilter }
-            .filter { t -> headFilter.isBlank() || t.category == headFilter }
-            .filter { t -> merchantFilter.isBlank() || t.merchant.trim() == merchantFilter }
-            .filter { t -> when (flow) { "IN" -> t.type == "INCOME"; "OUT" -> t.type == "EXPENSE"; "ADJ" -> isAdjustmentTxn(t); else -> true } }
+            .filter { t -> selectedAccounts.isEmpty() || selectedAccounts.any { it == t.accountId || it == t.toAccountId } }
+            .filter { t -> selectedHeads.isEmpty() || t.category in selectedHeads }
+            .filter { t -> selectedMerchants.isEmpty() || t.merchant.trim() in selectedMerchants }
+            .filter { t -> selectedFlows.isEmpty() || selectedFlows.any { f -> when (f) { "IN" -> t.type == "INCOME"; "OUT" -> t.type == "EXPENSE"; "ADJ" -> isAdjustmentTxn(t); else -> true } } }
             .let { seq -> when (sort) { "OLDEST" -> seq.sortedBy { it.date }; "HIGH" -> seq.sortedByDescending { abs(if (it.type == "INCOME") it.amount else it.myAmount) }; "LOW" -> seq.sortedBy { abs(if (it.type == "INCOME") it.amount else it.myAmount) }; else -> seq.sortedByDescending { it.date } } }
             .toList()
     }
@@ -389,15 +395,26 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
             item {
                 Text(request.title, color = L.text, fontSize = 22.sp, fontWeight = FontWeight.Light)
-                Text(request.subtitle, color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 12.dp))
+                Text(request.subtitle, color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 10.dp))
+                DrillFilters(
+                    sort = sort, onSort = { sort = it },
+                    accounts = accounts, selectedAccounts = selectedAccounts,
+                    onToggleAccount = { id -> selectedAccounts = if (id in selectedAccounts) selectedAccounts - id else selectedAccounts + id },
+                    heads = heads, selectedHeads = selectedHeads,
+                    onToggleHead = { h -> selectedHeads = if (h in selectedHeads) selectedHeads - h else selectedHeads + h },
+                    merchants = merchants, selectedMerchants = selectedMerchants,
+                    onToggleMerchant = { m -> selectedMerchants = if (m in selectedMerchants) selectedMerchants - m else selectedMerchants + m },
+                    selectedFlows = selectedFlows,
+                    onToggleFlow = { f -> selectedFlows = if (f in selectedFlows) selectedFlows - f else selectedFlows + f },
+                    lockHead = request.head != null, lockMerchant = request.merchant != null
+                )
+                Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SummaryBox("In", inrS(got), L.green, Modifier.weight(1f))
                     SummaryBox("Out", inrS(spent), L.red, Modifier.weight(1f))
                     SummaryBox("Net", inrS(got - spent + adj), if (got - spent + adj >= 0) L.green else L.red, Modifier.weight(1f))
                 }
                 if (adj != 0.0) { Spacer(Modifier.height(8.dp)); Text("Adjustments net ${inrS(adj)} · excluded from spend analytics.", color = L.muted, fontSize = 12.sp) }
-                Spacer(Modifier.height(12.dp))
-                DrillFilters(sort, { sort = it }, flow, { flow = it }, accounts, accountFilter, { accountFilter = it }, heads, headFilter, { headFilter = it }, merchants, merchantFilter, { merchantFilter = it }, lockHead = request.head != null, lockMerchant = request.merchant != null)
                 Spacer(Modifier.height(10.dp))
             }
             if (request.kind == DrillKind.DAILY_AVERAGE) item { DailyAverageDetail(base, request.from, request.to) }
@@ -408,34 +425,221 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
     }
 }
 
+private enum class FilterKind { ACCOUNT, HEAD, MERCHANT, FLOW }
+
+private data class DrillChip(val kind: FilterKind, val value: String, val label: String)
+
+private val DRILL_SORT_OPTIONS = listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑")
+private val DRILL_FLOW_OPTIONS = listOf("IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments")
+
+private fun flowLabel(v: String): String = DRILL_FLOW_OPTIONS.firstOrNull { it.first == v }?.second ?: v
+private fun filterKindTitle(kind: FilterKind): String = when (kind) {
+    FilterKind.ACCOUNT -> "Account"
+    FilterKind.HEAD -> "Head"
+    FilterKind.MERCHANT -> "Merchant"
+    FilterKind.FLOW -> "Flow"
+}
+
+/**
+ * Notion-style filter/sort bar: a Sort dropdown, a faded separator, then the active
+ * filter chips and a "+" that opens a dimension picker. Clearing a chip reopens its
+ * dimension with a frozen Delete row at the bottom of the popover.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, onFlow: (String) -> Unit, accounts: List<Pair<Long, String>>, account: Long, onAccount: (Long) -> Unit, heads: List<String>, head: String, onHead: (String) -> Unit, merchants: List<String>, merchant: String, onMerchant: (String) -> Unit, lockHead: Boolean, lockMerchant: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Sort: single-select chips. Chip already fills with the accent and swaps to
-        // onAccent text when selected, so no extra modifiers are needed here.
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑").forEach { (k, l) ->
-                Chip(l, sort == k) { onSort(k) }
+private fun DrillFilters(
+    sort: String,
+    onSort: (String) -> Unit,
+    accounts: List<Pair<Long, String>>,
+    selectedAccounts: List<Long>,
+    onToggleAccount: (Long) -> Unit,
+    heads: List<String>,
+    selectedHeads: List<String>,
+    onToggleHead: (String) -> Unit,
+    merchants: List<String>,
+    selectedMerchants: List<String>,
+    onToggleMerchant: (String) -> Unit,
+    selectedFlows: List<String>,
+    onToggleFlow: (String) -> Unit,
+    lockHead: Boolean,
+    lockMerchant: Boolean,
+) {
+    var sortOpen by remember { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
+    var pickerKind by remember { mutableStateOf<FilterKind?>(null) }
+
+    val chips = buildList {
+        selectedAccounts.forEach { id ->
+            accounts.firstOrNull { it.first == id }?.let { (_, name) -> add(DrillChip(FilterKind.ACCOUNT, id.toString(), name)) }
+        }
+        selectedHeads.forEach { add(DrillChip(FilterKind.HEAD, it, it)) }
+        selectedMerchants.forEach { add(DrillChip(FilterKind.MERCHANT, it, it)) }
+        selectedFlows.forEach { add(DrillChip(FilterKind.FLOW, it, flowLabel(it))) }
+    }
+
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // 1) Sort — a single main head with a dropdown of sort options.
+        Box {
+            DrillPill(label = "Sort", active = sort != "NEWEST", trailing = true) { sortOpen = true }
+            DropdownMenu(expanded = sortOpen, onDismissRequest = { sortOpen = false }) {
+                DRILL_SORT_OPTIONS.forEach { (key, label) ->
+                    DrillMenuOption(label = label, selected = sort == key) { onSort(key); sortOpen = false }
+                }
             }
         }
-        // Flow: All / In / Out / Adjustments.
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("ALL" to "All", "IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments").forEach { (k, l) ->
-                Chip(l, flow == k) { onFlow(k) }
+
+        // Faded divider between Sort and the filter chips.
+        Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(18.dp).background(L.border.copy(alpha = 0.45f)))
+
+        // 2) Scrollable filter chips + "+" with one popover anchored to this area.
+        Box(Modifier.weight(1f)) {
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                chips.forEach { c ->
+                    DrillPill(label = c.label, active = true) {
+                        pickerKind = c.kind
+                        filterOpen = true
+                    }
+                }
+                DrillAddPill { pickerKind = null; filterOpen = true }
+            }
+
+            DropdownMenu(
+                expanded = filterOpen,
+                onDismissRequest = { filterOpen = false; pickerKind = null },
+                modifier = Modifier.widthIn(min = 230.dp, max = 320.dp)
+            ) {
+                val kind = pickerKind
+                if (kind == null) {
+                    DrillMenuHeader("Add a filter")
+                    if (accounts.isNotEmpty()) DrillMenuDimension("Account", selectedAccounts.size) { pickerKind = FilterKind.ACCOUNT }
+                    if (!lockHead && heads.isNotEmpty()) DrillMenuDimension("Head", selectedHeads.size) { pickerKind = FilterKind.HEAD }
+                    if (!lockMerchant && merchants.isNotEmpty()) DrillMenuDimension("Merchant", selectedMerchants.size) { pickerKind = FilterKind.MERCHANT }
+                    DrillMenuDimension("Flow", selectedFlows.size) { pickerKind = FilterKind.FLOW }
+                } else {
+                    DrillMenuHeader(filterKindTitle(kind), showBack = true) { pickerKind = null }
+                    Column(Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState())) {
+                        when (kind) {
+                            FilterKind.ACCOUNT -> accounts.forEach { (id, name) ->
+                                DrillMenuOption(label = name, selected = id in selectedAccounts) { onToggleAccount(id) }
+                            }
+                            FilterKind.HEAD -> heads.forEach { h ->
+                                DrillMenuOption(label = h, selected = h in selectedHeads) { onToggleHead(h) }
+                            }
+                            FilterKind.MERCHANT -> merchants.forEach { m ->
+                                DrillMenuOption(label = m, selected = m in selectedMerchants) { onToggleMerchant(m) }
+                            }
+                            FilterKind.FLOW -> DRILL_FLOW_OPTIONS.forEach { (key, label) ->
+                                DrillMenuOption(label = label, selected = key in selectedFlows) { onToggleFlow(key) }
+                            }
+                        }
+                    }
+                    // Frozen footer: stays visible while the options above scroll.
+                    Box(Modifier.fillMaxWidth().height(1.dp).background(L.border.copy(alpha = 0.4f)))
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(10.dp)).clickable {
+                                when (kind) {
+                                    FilterKind.ACCOUNT -> selectedAccounts.toList().forEach(onToggleAccount)
+                                    FilterKind.HEAD -> selectedHeads.toList().forEach(onToggleHead)
+                                    FilterKind.MERCHANT -> selectedMerchants.toList().forEach(onToggleMerchant)
+                                    FilterKind.FLOW -> selectedFlows.toList().forEach(onToggleFlow)
+                                }
+                                filterOpen = false
+                            }.padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = L.red, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Delete filter", color = L.red, fontSize = 13.sp)
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Text(
+                            "Done",
+                            color = L.text,
+                            fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                .clickable { filterOpen = false }
+                                .padding(horizontal = 14.dp, vertical = 11.dp)
+                        )
+                    }
+                }
             }
         }
-        if (accounts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All accounts", account == 0L) { onAccount(0L) }
-            accounts.forEach { (id, name) -> Chip(name, account == id) { onAccount(id) } }
+    }
+}
+
+@Composable
+private fun DrillPill(label: String, active: Boolean, trailing: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier.clip(shape)
+            .then(if (active) Modifier.background(L.accent) else Modifier.border(1.dp, L.border, shape).background(L.surface))
+            .clickable(onClick = onClick)
+            .padding(start = 14.dp, end = if (trailing) 8.dp else 14.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = if (active) L.onAccent else L.text, fontSize = 12.sp, maxLines = 1)
+        if (trailing) {
+            Spacer(Modifier.width(2.dp))
+            Icon(Icons.Rounded.ArrowDropDown, contentDescription = null, tint = if (active) L.onAccent else L.muted, modifier = Modifier.size(16.dp))
         }
-        if (!lockHead && heads.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All heads", head.isBlank()) { onHead("") }
-            heads.take(12).forEach { h -> Chip(h, head == h) { onHead(h) } }
+    }
+}
+
+@Composable
+private fun DrillAddPill(onClick: () -> Unit) {
+    val shape = RoundedCornerShape(20.dp)
+    Row(
+        Modifier.clip(shape).border(1.dp, L.border, shape).background(L.surface).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Icons.Rounded.Add, contentDescription = "Add filter", tint = L.muted, modifier = Modifier.size(15.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Filter", color = L.muted, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun DrillMenuHeader(title: String, showBack: Boolean = false, onBack: () -> Unit = {}) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = if (showBack) 6.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (showBack) {
+            Box(Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onBack).padding(6.dp)) {
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = L.muted, modifier = Modifier.size(16.dp))
+            }
+            Spacer(Modifier.width(4.dp))
         }
-        if (!lockMerchant && merchants.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All merchants", merchant.isBlank()) { onMerchant("") }
-            merchants.take(12).forEach { m -> Chip(m, merchant == m) { onMerchant(m) } }
-        }
+        Text(title, color = L.muted, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun DrillMenuDimension(label: String, count: Int, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = L.text, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        if (count > 0) Text("$count", color = L.accent, fontSize = 11.sp, modifier = Modifier.padding(end = 6.dp))
+        Icon(Icons.Rounded.ChevronRight, contentDescription = null, tint = L.muted, modifier = Modifier.size(16.dp))
+    }
+}
+
+@Composable
+private fun DrillMenuOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, color = L.text, fontSize = 13.sp, maxLines = 1, modifier = Modifier.weight(1f))
+        if (selected) Icon(Icons.Rounded.Check, contentDescription = null, tint = L.accent, modifier = Modifier.size(16.dp))
     }
 }
 
