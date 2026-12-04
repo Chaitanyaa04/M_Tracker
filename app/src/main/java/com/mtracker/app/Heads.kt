@@ -536,7 +536,10 @@ fun QuickPickSheet(
     onDismiss: () -> Unit
 ) {
     var q by remember { mutableStateOf("") }
-    val picked = remember { mutableStateListOf<Long>().apply { addAll(selected.distinct().take(QUICK_TILE_LIMIT)) } }
+    val picked = remember {
+        val known = choices.mapTo(HashSet()) { it.id }
+        mutableStateListOf<Long>().apply { addAll(selected.filter { it in known }.distinct().take(QUICK_TILE_LIMIT)) }
+    }
     var saveNow by remember { mutableStateOf(instant) }
     val search = q.trim()
     val shown = choices.filter { t ->

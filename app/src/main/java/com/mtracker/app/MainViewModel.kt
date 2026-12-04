@@ -144,13 +144,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.eager(emptyList())
 
     /** Quick-add tiles: pinned entries, or the most repeated ones until the user curates them. */
-    val quickTiles = combine(txns, prefs.quickIds, prefs.quickCustom) { list, ids, custom ->
-        if (custom) ids.mapNotNull { id -> list.firstOrNull { it.id == id && quickEligible(it) } }
-        else quickSuggestions(list)
+    val quickTiles = combine(txns, accounts, prefs.quickIds, prefs.quickCustom) { list, accs, ids, custom ->
+        val valid = accs.mapTo(HashSet()) { it.id }
+        val usable = { t: Txn -> quickEligible(t) && t.accountId in valid }
+        if (custom) ids.mapNotNull { id -> list.firstOrNull { it.id == id && usable(it) } }
+        else quickSuggestions(list.filter(usable))
     }.eager(emptyList())
 
     /** Every distinct plain entry, newest first, for the quick-add picker. */
-    val quickChoices = txns.map { list -> list.filter(::quickEligible).distinctBy(::quickSignature) }.eager(emptyList())
+    val quickChoices = combine(txns, accounts) { list, accs ->
+        val valid = accs.mapTo(HashSet()) { it.id }
+        list.filter { quickEligible(it) && it.accountId in valid }.distinctBy(::quickSignature)
+    }.eager(emptyList())
 
     /** Merchant names, most used first (powers autocomplete). */
     val merchantNames = txns.map { l ->
@@ -246,6 +251,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun quickSave(t: Txn, onDone: (String, Txn) -> Unit = { _, _ -> }) = viewModelScope.launch {
         if (!saving.compareAndSet(false, true)) return@launch
         try {
+            // The source account can have been archived/deleted since the tile was pinned.
+            if (accounts.value.none { it.id == t.accountId }) { quickDraft(t); return@launch }
             val copy = t.copy(
                 id = 0, date = today(), createdAt = 0, personId = 0, owed = 0.0,
                 toAccountId = null, tripId = 0, routeFrom = "", routeTo = "",
