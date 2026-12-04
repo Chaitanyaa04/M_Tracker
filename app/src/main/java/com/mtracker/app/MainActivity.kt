@@ -243,6 +243,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var lastBack by remember { mutableLongStateOf(0L) }
+    var quickConfig by rememberSaveable { mutableStateOf(false) }
     var settingsStart by remember { mutableStateOf("home") }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -254,6 +255,13 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val usage by vm.usage.collectAsState()
     val iconMap by vm.iconMap.collectAsState()
     val recents by vm.recents.collectAsState()
+    val quickTiles by vm.quickTiles.collectAsState()
+    val quickChoices by vm.quickChoices.collectAsState()
+    val quickIds by vm.prefs.quickIds.collectAsState()
+    val quickCustom by vm.prefs.quickCustom.collectAsState()
+    val quickInstant by vm.prefs.quickInstant.collectAsState()
+    // A saved quick entry closes the tray; never leave the picker floating on its own.
+    LaunchedEffect(headFirst) { if (headFirst == null) quickConfig = false }
     val merchants by vm.merchantNames.collectAsState()
     val tags by vm.tags.collectAsState()
     val entryLayouts by vm.prefs.entryLayouts.collectAsState()
@@ -376,13 +384,38 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
 
         // A prompt can replace an open draft. Key the sheet so remembered fields reset with it.
         key(entryGeneration) {
-            headFirst?.let { first ->
+            if (quickConfig && headFirst != null) {
+                QuickPickSheet(
+                    choices = quickChoices,
+                    selected = if (quickCustom) quickIds else quickTiles.map { it.id },
+                    instant = quickInstant,
+                    onSave = { ids, inst ->
+                        vm.prefs.setQuickIds(ids)
+                        vm.prefs.setQuickInstant(inst)
+                        quickConfig = false
+                    },
+                    onDismiss = { quickConfig = false }
+                )
+            } else headFirst?.let { first ->
                 val kind = if (first.type == "INCOME") "INCOME" else "EXPENSE"
                 HeadsSheet(
                     heads = heads, initialKind = kind, selected = null, usage = usage,
                     showKindSwitch = true,
                     label = "New entry", hint = "Choose a type. Heads follow it; transfer skips heads.",
                     autoFocusSearch = false,
+                    quickTiles = quickTiles, showQuick = true,
+                    onQuickAdd = { t ->
+                        if (vm.prefs.quickInstant.value) {
+                            vm.quickSave(t) { msg, saved ->
+                                scope.launch {
+                                    val r = snackbar.showSnackbar(msg, "Undo", duration = SnackbarDuration.Short)
+                                    // Undo removes exactly the row this tap created.
+                                    if (r == SnackbarResult.ActionPerformed) vm.delete(saved, onDeleted = {})
+                                }
+                            }
+                        } else vm.quickDraft(t)
+                    },
+                    onManageQuick = { quickConfig = true },
                     onPick = { name, k -> vm.pickHead(name, k) },
                     onCreate = { n, k, ic -> vm.addHead(n, k, ic, done = { vm.pickHead(n, k) }) },
                     onTransfer = { vm.newDraft("TRANSFER") },

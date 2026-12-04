@@ -119,6 +119,9 @@ fun List<Account>.inDisplayOrder(order: List<Long>): List<Account> {
 val INSIGHT_SECTION_KEYS = listOf("cashflow", "cards", "compare", "balance", "rhythm", "heads", "merchants", "tags")
 private val INSIGHT_SECTIONS_HIDDEN_BY_DEFAULT = setOf("balance")
 
+/** At most this many quick-add tiles; the row stays a glance, not a second ledger. */
+const val QUICK_TILE_LIMIT = 12
+
 fun insightSectionLabel(key: String): String = when (key) {
     "cashflow" -> "Cash flow"
     "cards" -> "What stands out"
@@ -175,6 +178,13 @@ class AppPrefs private constructor(c: Context) {
     )
     /** Insights sections in display order; a "-" prefix keeps the section but hides it. */
     val insightsOrder = MutableStateFlow(loadInsightsOrder())
+    /**
+     * Quick-add tiles for the New entry tray: transaction ids the user picked.
+     * Custom is false on fresh installs, so the tiles start from the most repeated entries.
+     */
+    val quickIds = MutableStateFlow(loadQuickIds())
+    val quickCustom = MutableStateFlow(sp.getBoolean("quickcustom", false))
+    val quickInstant = MutableStateFlow(if (sp.contains("quickinstant")) sp.getBoolean("quickinstant", true) else true)
     /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
     val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
@@ -221,6 +231,10 @@ class AppPrefs private constructor(c: Context) {
     private fun loadEncodedSet(key: String): Set<String> =
         (sp.getString(key, "") ?: "").split(';').filter { it.isNotBlank() }
             .mapNotNull { runCatching { Uri.decode(it) }.getOrNull() }.toSet()
+
+    private fun loadQuickIds(): List<Long> =
+        (sp.getString("quickids", "") ?: "").split(',').mapNotNull { it.toLongOrNull() }
+            .filter { it > 0L }.distinct().take(QUICK_TILE_LIMIT)
 
     /**
      * Reads the saved Insights order. Unknown keys are dropped and any newly added section is
@@ -372,6 +386,16 @@ class AppPrefs private constructor(c: Context) {
         val next = INSIGHT_SECTION_KEYS.map { k -> if (k in INSIGHT_SECTIONS_HIDDEN_BY_DEFAULT) "-$k" else k }
         insightsOrder.value = next
         sp.edit().putString("insightsorder", next.joinToString(";")).apply()
+    }
+    fun setQuickIds(ids: List<Long>) {
+        val clean = ids.filter { it > 0L }.distinct().take(QUICK_TILE_LIMIT)
+        quickIds.value = clean
+        quickCustom.value = true
+        sp.edit().putString("quickids", clean.joinToString(",")).putBoolean("quickcustom", true).apply()
+    }
+    fun setQuickInstant(v: Boolean) {
+        quickInstant.value = v
+        sp.edit().putBoolean("quickinstant", v).apply()
     }
     fun setMonthlyOnlyHead(name: String, monthlyOnly: Boolean) {
         val next = monthlyOnlyHeads.value.toMutableSet().apply { if (monthlyOnly) add(name) else remove(name) }

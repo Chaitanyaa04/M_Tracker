@@ -79,6 +79,26 @@ fun computeStreak(t: List<Txn>, m: List<DayMark>): Pair<Int, Boolean> {
     return n to loggedToday
 }
 
+/** A short, human name for a quick tile: the note, else the merchant, else the head. */
+fun quickTitle(t: Txn): String = t.note.trim().ifBlank { t.merchant.trim() }.ifBlank { t.category }
+
+/**
+ * Quick tiles only mirror plain expense/income rows. A split row or a settlement would
+ * duplicate people's dues if it were copied, so those never become one-tap entries.
+ */
+private fun quickEligible(t: Txn): Boolean =
+    (t.type == "EXPENSE" || t.type == "INCOME") && !PeopleMath.isSettlement(t) && splitGroupId(t.items) == 0L
+
+private fun quickSignature(t: Txn): String = listOf(
+    t.type, t.merchant.trim().lowercase(), t.note.trim().lowercase(), t.category,
+    round2(t.amount).toString()
+).joinToString("|")
+
+/** Until the user picks tiles, offer the entries they repeat most (newest wins a tie). */
+private fun quickSuggestions(list: List<Txn>): List<Txn> =
+    list.filter(::quickEligible).groupBy(::quickSignature).values
+        .sortedByDescending { it.size }.take(6).map { it.first() }
+
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     val repo = Repository(AppDatabase.get(app))
     val prefs = AppPrefs.get(app)
@@ -122,6 +142,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 (it.merchant.isNotBlank() || it.note.isNotBlank()) }
             .distinctBy { it.type + it.note.lowercase() + it.merchant.lowercase() + it.amount }.take(12)
     }.eager(emptyList())
+
+    /** Quick-add tiles: pinned entries, or the most repeated ones until the user curates them. */
+    val quickTiles = combine(txns, prefs.quickIds, prefs.quickCustom) { list, ids, custom ->
+        if (custom) ids.mapNotNull { id -> list.firstOrNull { it.id == id && quickEligible(it) } }
+        else quickSuggestions(list)
+    }.eager(emptyList())
+
+    /** Every distinct plain entry, newest first, for the quick-add picker. */
+    val quickChoices = txns.map { list -> list.filter(::quickEligible).distinctBy(::quickSignature) }.eager(emptyList())
 
     /** Merchant names, most used first (powers autocomplete). */
     val merchantNames = txns.map { l ->
@@ -209,6 +238,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelHeadFirst() { headFirst.value = null }
+
+    /**
+     * One-tap repeat of a plain entry: same type, amount, head and merchant, dated today.
+     * Nothing is rewritten in the source row; a fresh copy is saved as a normal entry.
+     */
+    fun quickSave(t: Txn, onDone: (String, Txn) -> Unit = { _, _ -> }) = viewModelScope.launch {
+        if (!saving.compareAndSet(false, true)) return@launch
+        try {
+            val copy = t.copy(
+                id = 0, date = today(), createdAt = 0, personId = 0, owed = 0.0,
+                toAccountId = null, tripId = 0, routeFrom = "", routeTo = "",
+                items = if (splitGroupId(t.items) == 0L) t.items else ""
+            )
+            val id = repo.saveWithRepeat(copy, "NEVER", 0)
+            headFirst.value = null
+            draft.value = null
+            onDone("Recorded ${quickTitle(t)} · ${inr(t.amount)}", copy.copy(id = id))
+        } finally {
+            saving.set(false)
+        }
+    }
+
+    /** The "ask first" path: open the normal form prefilled with the quick entry, dated today. */
+    fun quickDraft(t: Txn) {
+        entryGeneration.value += 1
+        headFirst.value = null
+        draft.value = Draft(
+            type = t.type, amount = fmtAmt(t.amount), merchant = t.merchant, note = t.note,
+            date = today(), category = t.category, accountId = t.accountId, tag = t.tag,
+            exclude = t.excludeFromBudget,
+            items = if (splitGroupId(t.items) == 0L) t.items else "",
+            routeFrom = t.routeFrom, routeTo = t.routeTo, tripId = t.tripId
+        )
+    }
 
     fun edit(t: Txn) {
         // Settlement rows are audit history; the sheet cannot faithfully re-save them.

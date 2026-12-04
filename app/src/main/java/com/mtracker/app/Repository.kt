@@ -77,11 +77,12 @@ class Repository(private val db: AppDatabase) {
         if (next >= 0.0 && next <= 1_000_000_000.0) d.updateTrip(trip.copy(spent = next))
     }
 
-    suspend fun save(t: Txn) = db.withTransaction {
+    suspend fun save(t: Txn): Long = db.withTransaction {
         if (t.id == 0L) {
             val row = if (t.createdAt == 0L) t.copy(createdAt = System.currentTimeMillis()) else t
-            d.insert(row)
+            val id = d.insert(row)
             adjustTripSpent(row, row.amount)
+            id
         } else {
             val old = d.txnById(t.id)
             if (old != null && old != t) record("TXN", t.id, "EDIT", old.asJson().toString())
@@ -90,6 +91,7 @@ class Repository(private val db: AppDatabase) {
             if (old != null) adjustTripSpent(old, -old.amount)
             d.update(row)
             adjustTripSpent(row, row.amount)
+            row.id
         }
     }
 
@@ -297,8 +299,8 @@ class Repository(private val db: AppDatabase) {
         if (amount <= 0) d.deleteBudget(name) else d.upsertBudget(Budget(name, amount))
     }
 
-    suspend fun saveWithRepeat(t: Txn, repeat: String, pendingId: Long) = db.withTransaction {
-        save(t)
+    suspend fun saveWithRepeat(t: Txn, repeat: String, pendingId: Long): Long = db.withTransaction {
+        val savedId = save(t)
         if (t.id == 0L && repeat != "NEVER") d.insertRecurring(
             Recurring(
                 type = t.type, amount = t.amount, merchant = t.merchant, note = t.note, category = t.category,
@@ -307,6 +309,7 @@ class Repository(private val db: AppDatabase) {
             )
         )
         if (pendingId != 0L) d.deletePending(pendingId)
+        savedId
     }
 
     /** One save for a custom split: drop rows that were removed, write the rest as a set. */

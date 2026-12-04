@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.Celebration
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checkroom
 import androidx.compose.material.icons.rounded.CreditCard
 import androidx.compose.material.icons.rounded.Create
@@ -244,8 +245,7 @@ fun PinnedMore(onMore: () -> Unit, height: Dp = 48.dp) {
 
 /** A scrollable strip of up to 15 heads, plus a pinned "..." for the full tray. */
 @Composable
-fun HeadStrip(
-    names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit,
+fun HeadStrip(    names: List<String>, selected: String, onPick: (String) -> Unit, onMore: () -> Unit,
     limit: Int = 15
 ) {
     val shown = names.take(limit)
@@ -281,6 +281,26 @@ fun HeadStrip(
             }
         }
         Box(Modifier.padding(top = 12.dp)) { PinnedMore(onMore, 52.dp) }
+    }
+}
+
+/** "Tea · 20", "Bus · 15" — the label a quick tile shows. */
+fun quickTileLabel(t: Txn): String = quickTitle(t) + " · " + fmtAmt(t.amount)
+
+/**
+ * Everyday entries as one-tap chips, with a pinned "…" that opens the picker.
+ * The chips scroll; the "…" never does, so curation is always one tap away.
+ */
+@Composable
+fun QuickStrip(tiles: List<Txn>, onPick: (Txn) -> Unit, onManage: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            tiles.forEach { t -> Chip(quickTileLabel(t), false) { onPick(t) } }
+        }
+        PinnedMore(onManage, height = 38.dp)
     }
 }
 
@@ -387,6 +407,8 @@ fun HeadsSheet(
     heads: List<Category>, initialKind: String, selected: String?, usage: Map<String, Int>,
     showKindSwitch: Boolean, label: String = "Choose a head", hint: String? = null,
     autoFocusSearch: Boolean = true,
+    quickTiles: List<Txn> = emptyList(), showQuick: Boolean = false,
+    onQuickAdd: (Txn) -> Unit = {}, onManageQuick: () -> Unit = {},
     onPick: (String, String) -> Unit, onCreate: ((String, String, String) -> Unit)? = null,
     onTransfer: (() -> Unit)? = null, onDismiss: () -> Unit
 ) {
@@ -445,10 +467,31 @@ fun HeadsSheet(
                 modifier = Modifier.fillMaxWidth(),
                 showTransfer = onTransfer != null
             )
+            if (showQuick) {
+                val quickForKind = quickTiles.filter { it.type == kind }
+                Column {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Cap("Quick add", Modifier.weight(1f), color = L.text)
+                        if (quickForKind.isNotEmpty()) {
+                            Text("${quickForKind.size} of $QUICK_TILE_LIMIT", color = L.muted, fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    if (quickForKind.isEmpty()) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                "Your everyday entries, one tap each",
+                                color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                            )
+                            PinnedMore(onManageQuick, height = 38.dp)
+                        }
+                    } else QuickStrip(quickForKind, onQuickAdd, onManageQuick)
+                }
+            }
             Field("Search heads", q, { q = it }, autoFocus = autoFocusSearch)
         }
         LazyVerticalGrid(
-            GridCells.Fixed(4), Modifier.fillMaxWidth().height(420.dp),   // fixed so type switches never resize the tray
+            GridCells.Fixed(4), Modifier.fillMaxWidth().height(if (showQuick) 344.dp else 420.dp),   // fixed so type switches never resize the tray
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -477,6 +520,111 @@ fun HeadsSheet(
     onCreate?.let { create ->
         if (creating) NewHeadDialog(kind, { n, k, ic -> creating = false; create(n, k, ic) }, { creating = false })
     }
+}
+
+/**
+ * Curate the quick row: choose up to [QUICK_TILE_LIMIT] entries from past transactions and
+ * decide whether a tap saves straight away or opens the normal form first.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QuickPickSheet(
+    choices: List<Txn>,
+    selected: List<Long>,
+    instant: Boolean,
+    onSave: (List<Long>, Boolean) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var q by remember { mutableStateOf("") }
+    val picked = remember { mutableStateListOf<Long>().apply { addAll(selected.distinct().take(QUICK_TILE_LIMIT)) } }
+    var saveNow by remember { mutableStateOf(instant) }
+    val search = q.trim()
+    val shown = choices.filter { t ->
+        search.isBlank() || quickTitle(t).contains(search, ignoreCase = true) ||
+            t.merchant.contains(search, ignoreCase = true) || t.category.contains(search, ignoreCase = true) ||
+            fmtAmt(t.amount).contains(search, ignoreCase = true)
+    }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        containerColor = L.surface,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.84f).imePadding()) {
+            Column(
+                Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                SheetHeader("Quick add", "Tap-worthy entries, kept one gesture away", onDismiss)
+                Field("Search past entries", q, { q = it })
+                SwitchInfoRow(
+                    "Save immediately",
+                    "On: a tap records today's copy. Off: the form opens first so you can check it.",
+                    saveNow
+                ) { saveNow = it }
+            }
+            Hairline()
+            LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = 8.dp)) {
+                if (shown.isEmpty()) {
+                    item(key = "qn") {
+                        Text(
+                            if (choices.isEmpty()) "No plain entries yet. Record one normally and it appears here."
+                            else "No entry matches “$search”.",
+                            color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 16.dp)
+                        )
+                    }
+                }
+                listItems(shown, key = { it.id }) { t ->
+                    val on = t.id in picked
+                    Row(
+                        Modifier.fillMaxWidth().clickable {
+                            if (on) picked.remove(t.id)
+                            else if (picked.size < QUICK_TILE_LIMIT) picked.add(t.id)
+                        }.padding(horizontal = 24.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HeadTile(t.category.ifBlank { "Other" }, 34.dp, emphasized = on)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(quickTitle(t), color = L.text, fontSize = 14.sp, maxLines = 1)
+                            Text("${t.category} · ${typeLabel(t.type)} · ${fmtAmt(t.amount)}",
+                                color = L.muted, fontSize = 12.sp, maxLines = 1)
+                        }
+                        Box(
+                            Modifier.size(22.dp).clip(CircleShape)
+                                .then(if (on) Modifier.background(L.accent) else Modifier.border(1.dp, L.border, CircleShape)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (on) Icon(Icons.Rounded.Check, "Selected", tint = L.onAccent, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                    Hairline(Modifier.padding(start = 70.dp))
+                }
+            }
+            // Frozen footer: Clear / Done never scroll away from the selection.
+            Column(Modifier.fillMaxWidth().background(L.surface).padding(horizontal = 24.dp, vertical = 10.dp)) {
+                Hairline()
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${picked.size} of $QUICK_TILE_LIMIT", color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    if (picked.isNotEmpty()) {
+                        Text("Clear", color = L.muted, fontSize = 13.sp,
+                            modifier = Modifier.clip(RoundedCornerShape(10.dp)).clickable { picked.clear() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp))
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    MonoButton("Done", { onSave(picked.toList(), saveNow) }, Modifier.width(120.dp))
+                }
+            }
+        }
+    }
+}
+
+/** Small label used in the picker rows. */
+private fun typeLabel(type: String): String = when (type) {
+    "INCOME" -> "Income"
+    "EXPENSE" -> "Expense"
+    else -> "Transfer"
 }
 
 @Composable
