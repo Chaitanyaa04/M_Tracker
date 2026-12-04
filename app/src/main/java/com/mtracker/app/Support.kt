@@ -115,6 +115,21 @@ fun List<Account>.inDisplayOrder(order: List<Long>): List<Account> {
     return order.mapNotNull(byId::get) + filter { it.id !in order }
 }
 
+/** Sections inside Insights that can be reordered or hidden. Keys are stored in SharedPreferences. */
+val INSIGHT_SECTION_KEYS = listOf("cashflow", "cards", "compare", "balance", "rhythm", "heads", "merchants", "tags")
+private val INSIGHT_SECTIONS_HIDDEN_BY_DEFAULT = setOf("balance")
+
+fun insightSectionLabel(key: String): String = when (key) {
+    "cashflow" -> "Cash flow"
+    "cards" -> "What stands out"
+    "compare" -> "Compared to last period"
+    "balance" -> "Balance trend"
+    "rhythm" -> "Weekly rhythm"
+    "heads" -> "Spend by head"
+    "merchants" -> "Top merchants"
+    else -> "Spend by tag"
+}
+
 /** Local settings (SharedPreferences). apps maps packageName -> default accountId (0 = none). */
 class AppPrefs private constructor(c: Context) {
     private val sp = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
@@ -158,6 +173,8 @@ class AppPrefs private constructor(c: Context) {
     val accountOrder = MutableStateFlow(
         (sp.getString("accountorder", null) ?: "").split(',').mapNotNull { it.toLongOrNull() }.distinct()
     )
+    /** Insights sections in display order; a "-" prefix keeps the section but hides it. */
+    val insightsOrder = MutableStateFlow(loadInsightsOrder())
     /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
     val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
@@ -204,6 +221,22 @@ class AppPrefs private constructor(c: Context) {
     private fun loadEncodedSet(key: String): Set<String> =
         (sp.getString(key, "") ?: "").split(';').filter { it.isNotBlank() }
             .mapNotNull { runCatching { Uri.decode(it) }.getOrNull() }.toSet()
+
+    /**
+     * Reads the saved Insights order. Unknown keys are dropped and any newly added section is
+     * appended, so an app update never hides a section by accident.
+     */
+    private fun loadInsightsOrder(): List<String> {
+        val stored = (sp.getString("insightsorder", null) ?: "").split(';').filter { it.isNotBlank() }
+        val kept = stored.mapNotNull { raw ->
+            val key = raw.removePrefix("-")
+            if (key !in INSIGHT_SECTION_KEYS) null else if (raw.startsWith("-")) "-$key" else key
+        }.distinctBy { it.removePrefix("-") }
+        val missing = INSIGHT_SECTION_KEYS
+            .filter { key -> kept.none { it.removePrefix("-") == key } }
+            .map { key -> if (key in INSIGHT_SECTIONS_HIDDEN_BY_DEFAULT) "-$key" else key }
+        return kept + missing
+    }
 
     private fun loadAppAccounts(): Map<String, Set<Long>> {
         val stored = sp.getString("app_accounts", null)
@@ -317,6 +350,28 @@ class AppPrefs private constructor(c: Context) {
         val clean = ids.distinct().filter { it > 0L }
         accountOrder.value = clean
         sp.edit().putString("accountorder", clean.joinToString(",")).apply()
+    }
+    fun setInsightEnabled(key: String, enabled: Boolean) {
+        val next = insightsOrder.value.map { raw ->
+            if (raw.removePrefix("-") == key) (if (enabled) key else "-$key") else raw
+        }
+        insightsOrder.value = next
+        sp.edit().putString("insightsorder", next.joinToString(";")).apply()
+    }
+    fun moveInsight(key: String, steps: Int) {
+        val cur = insightsOrder.value
+        val from = cur.indexOfFirst { it.removePrefix("-") == key }
+        if (from < 0) return
+        val to = (from + steps).coerceIn(0, cur.lastIndex)
+        if (to == from) return
+        val next = cur.toMutableList().apply { add(to, removeAt(from)) }
+        insightsOrder.value = next
+        sp.edit().putString("insightsorder", next.joinToString(";")).apply()
+    }
+    fun resetInsightsOrder() {
+        val next = INSIGHT_SECTION_KEYS.map { k -> if (k in INSIGHT_SECTIONS_HIDDEN_BY_DEFAULT) "-$k" else k }
+        insightsOrder.value = next
+        sp.edit().putString("insightsorder", next.joinToString(";")).apply()
     }
     fun setMonthlyOnlyHead(name: String, monthlyOnly: Boolean) {
         val next = monthlyOnlyHeads.value.toMutableSet().apply { if (monthlyOnly) add(name) else remove(name) }

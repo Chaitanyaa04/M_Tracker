@@ -19,12 +19,15 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Help
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Label
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Notifications
@@ -106,6 +109,7 @@ fun SettingsScreen(
         when (page) {
             "home" -> SettingsHome { page = it }
             "appearance" -> AppearancePage(vm, back)
+            "insights" -> InsightsPage(vm, back)
             "security" -> SecurityPage(vm, onMsg, onConfirm, back)
             "reminders" -> RemindersPage(vm, back)
             "habits" -> HabitsPage(vm, back)
@@ -179,6 +183,12 @@ private fun SettingsHome(go: (String) -> Unit) {
                 NavRow("Security & privacy", "App lock, screenshots & privacy", Icons.Rounded.Lock, true) { go("security") }
             }
         }
+        item { Cap("Insights", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
+        item {
+            Panel(Modifier.padding(horizontal = 16.dp)) {
+                NavRow("Insights sections", "Choose what appears, and in what order", Icons.Rounded.BarChart, true) { go("insights") }
+            }
+        }
         item { Cap("Entry & reminders", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
@@ -206,6 +216,63 @@ private fun SettingsHome(go: (String) -> Unit) {
                 NavRow("About Arthak", "Version & build info", Icons.Rounded.Info, true) { go("about") }
             }
         }
+    }
+}
+
+@Composable
+private fun InsightsPage(vm: MainViewModel, onBack: () -> Unit) {
+    val p = vm.prefs
+    val order by p.insightsOrder.collectAsState()
+    SubPage("Insights", onBack) {
+        item {
+            Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "Choose which sections appear on the Insights tab and the order they appear in. " +
+                        "Total spend always stays at the top.",
+                    color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                )
+                MonoButton("Restore default order", { p.resetInsightsOrder() }, filled = false)
+            }
+            Hairline()
+        }
+        order.forEachIndexed { index, raw ->
+            val key = raw.removePrefix("-")
+            val shown = !raw.startsWith("-")
+            item(key = key) {
+                Column {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape).background(L.surface)
+                                .then(if (index > 0) Modifier.clickable { p.moveInsight(key, -1) } else Modifier),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Rounded.KeyboardArrowUp, "Move up", tint = if (index > 0) L.muted else L.border, modifier = Modifier.size(18.dp)) }
+                        Box(
+                            Modifier.size(32.dp).clip(CircleShape).background(L.surface)
+                                .then(if (index < order.lastIndex) Modifier.clickable { p.moveInsight(key, 1) } else Modifier),
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Icons.Rounded.KeyboardArrowDown, "Move down", tint = if (index < order.lastIndex) L.muted else L.border, modifier = Modifier.size(18.dp)) }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(insightSectionLabel(key), color = if (shown) L.text else L.muted, fontSize = 15.sp, maxLines = 1)
+                            Cap(if (shown) "Shown" else "Hidden", color = L.muted)
+                        }
+                        Box(
+                            Modifier.size(34.dp).clip(CircleShape).background(L.surface)
+                                .clickable { p.setInsightEnabled(key, !shown) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (shown) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = if (shown) "Hide section" else "Show section",
+                                tint = if (shown) L.text else L.muted, modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    Hairline(Modifier.padding(start = 52.dp))
+                }
+            }
+        }
+        item { Spacer(Modifier.height(40.dp)) }
     }
 }
 

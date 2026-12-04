@@ -25,6 +25,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -489,22 +490,24 @@ fun AddEditTransactionSheet(
     onAddHead: (String, String, String) -> Unit, onDelete: (Txn) -> Unit, onDismiss: () -> Unit, onSave: (List<Txn>, String) -> Unit
 ) {
     val isNew = d.id == 0L
-    var type by remember { mutableStateOf(d.type) }
+    // The draft is remembered through rotation and process death, so scrolling or a rebuild
+    // never wipes what has already been typed.
+    var type by rememberSaveable(d.id) { mutableStateOf(d.type) }
     // Each entry view has its own saved layout; switching tabs switches the form immediately.
     val layout = layouts[type] ?: EntryForm.defaultFor(type)
-    var amount by remember { mutableStateOf(d.amount) }
-    var merchant by remember { mutableStateOf(d.merchant) }
-    var note by remember { mutableStateOf(d.note) }
-    var date by remember { mutableLongStateOf(d.date) }
-    var category by remember { mutableStateOf(d.category) }
-    var accId by remember { mutableLongStateOf(d.accountId) }
-    var toId by remember { mutableLongStateOf(d.toAccountId) }
-    var tag by remember { mutableStateOf(d.tag) }
-    var exclude by remember { mutableStateOf(d.exclude) }
-    var repeat by remember { mutableStateOf(d.repeat) }
-    var routeFrom by remember { mutableStateOf(d.routeFrom) }
-    var routeTo by remember { mutableStateOf(d.routeTo) }
-    var editingTo by remember { mutableStateOf(false) }
+    var amount by rememberSaveable(d.id) { mutableStateOf(d.amount) }
+    var merchant by rememberSaveable(d.id) { mutableStateOf(d.merchant) }
+    var note by rememberSaveable(d.id) { mutableStateOf(d.note) }
+    var date by rememberSaveable(d.id) { mutableLongStateOf(d.date) }
+    var category by rememberSaveable(d.id) { mutableStateOf(d.category) }
+    var accId by rememberSaveable(d.id) { mutableLongStateOf(d.accountId) }
+    var toId by rememberSaveable(d.id) { mutableLongStateOf(d.toAccountId) }
+    var tag by rememberSaveable(d.id) { mutableStateOf(d.tag) }
+    var exclude by rememberSaveable(d.id) { mutableStateOf(d.exclude) }
+    var repeat by rememberSaveable(d.id) { mutableStateOf(d.repeat) }
+    var routeFrom by rememberSaveable(d.id) { mutableStateOf(d.routeFrom) }
+    var routeTo by rememberSaveable(d.id) { mutableStateOf(d.routeTo) }
+    var editingTo by rememberSaveable(d.id) { mutableStateOf(false) }
     val livePeople = people.map { it.id }.toSet()
     // Old zero-owed person rows were "noted with" entries; keep that meaning when they are edited.
     val legacyNoteOnly = d.type == "EXPENSE" && d.personId != 0L && d.owed <= 0.0 && parseSplit(d.items) == null
@@ -523,7 +526,7 @@ fun AddEditTransactionSheet(
         )
     }
     val noteOnly = forMode == ForMode.NOTE
-    var tripId by remember { mutableLongStateOf(d.tripId) }
+    var tripId by rememberSaveable(d.id) { mutableLongStateOf(d.tripId) }
     var addingPerson by remember { mutableStateOf(false) }
     val parsed = remember { if (d.items.isNotBlank()) parseItems(d.items) else emptyList<LineItem>() to emptyList<Adj>() }
     var itemized by remember { mutableStateOf(parsed.first.isNotEmpty()) }   // split-only JSON is not a bill
@@ -536,10 +539,10 @@ fun AddEditTransactionSheet(
     var showFor by remember { mutableStateOf(false) }
     var showTags by remember { mutableStateOf(false) }
     var accountPicker by remember { mutableStateOf<String?>(null) }
-    var showMore by remember { mutableStateOf(!isNew || d.type == "TRANSFER") }
+    var showMore by rememberSaveable(d.id) { mutableStateOf(!isNew || d.type == "TRANSFER") }
     var groupFilter by remember { mutableLongStateOf(0L) }   // just narrows the people row; never saved as a head
-    var catTouched by remember { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
-    var accTouched by remember { mutableStateOf(!isNew || d.pendingId != 0L) }
+    var catTouched by rememberSaveable(d.id) { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
+    var accTouched by rememberSaveable(d.id) { mutableStateOf(!isNew || d.pendingId != 0L) }
     val zone = ZoneId.systemDefault()
 
     // Keep an already-selected archived account visible while editing an old transaction,
