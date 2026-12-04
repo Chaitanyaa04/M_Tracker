@@ -75,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -249,10 +250,22 @@ fun HeadStrip(
 ) {
     val shown = names.take(limit)
     val scroll = rememberScrollState()
-    val selectedIdx = shown.indexOf(selected)
-    androidx.compose.runtime.LaunchedEffect(selected, shown) {
-        if (selectedIdx > 2) scroll.animateScrollTo((selectedIdx * 68).coerceAtMost(scroll.maxValue))
-        else if (selectedIdx >= 0) scroll.animateScrollTo(0)
+    val itemPx = with(LocalDensity.current) { 68.dp.roundToPx() }
+    // When a new entry opens with a head already chosen (the "+ then pick a head" flow),
+    // the strip has not been measured yet, so wait for a frame and recentre the chosen head.
+    LaunchedEffect(selected, shown) {
+        val idx = shown.indexOf(selected)
+        if (idx < 0) return@LaunchedEffect
+        repeat(4) { attempt ->
+            withFrameNanos { }
+            val max = scroll.maxValue
+            if (max > 0) {
+                val target = (idx * itemPx - (scroll.viewportSize - itemPx) / 2).coerceIn(0, max)
+                scroll.animateScrollTo(target)
+                return@LaunchedEffect
+            }
+            if (attempt == 3) return@LaunchedEffect
+        }
     }
     Row(verticalAlignment = Alignment.Top) {
         Row(Modifier.weight(1f).horizontalScroll(scroll), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -260,8 +273,8 @@ fun HeadStrip(
                 val isSel = n == selected
                 Box(
                     Modifier.clip(RoundedCornerShape(16.dp))
-                        .background(if (isSel) L.accent.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
-                        .then(if (isSel) Modifier.border(1.dp, L.accent.copy(alpha = 0.35f), RoundedCornerShape(16.dp)) else Modifier)
+                        .background(if (isSel) L.accent.copy(alpha = 0.16f) else androidx.compose.ui.graphics.Color.Transparent)
+                        .then(if (isSel) Modifier.border(1.dp, L.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp)) else Modifier)
                 ) {
                     HeadChoice(n, isSel, Modifier.width(66.dp)) { onPick(n) }
                 }

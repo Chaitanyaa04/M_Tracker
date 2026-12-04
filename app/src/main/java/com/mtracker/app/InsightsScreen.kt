@@ -77,6 +77,7 @@ private fun rangeText(from: Long, to: Long): String = "${prettyDate(from)} - ${p
 /** Cash-flow labels: the date comes first, then a dot and Today / Yesterday / This week. */
 private val CASH_DAY_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 private val CASH_DAY_YEAR_FMT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+private val CASH_MONTH_SHORT_FMT = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
 private val CASH_MONTH_FMT = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 
 private fun cashDay(d: LocalDate, withYear: Boolean = false): String =
@@ -95,7 +96,7 @@ private fun cashDayLabel(d: LocalDate, today: LocalDate): String {
 private fun cashWeekLabel(start: LocalDate, end: LocalDate, today: LocalDate): String {
     val range = when {
         start.year != end.year -> "${cashDay(start, true)} – ${cashDay(end, true)}"
-        start.month == end.month -> "${start.dayOfMonth}–${end.dayOfMonth} ${CASH_DAY_FMT.format(start)}"
+        start.month == end.month -> "${start.dayOfMonth}–${end.dayOfMonth} ${CASH_MONTH_SHORT_FMT.format(start)}"
         else -> "${cashDay(start)} – ${cashDay(end)}"
     }
     val thisMonday = today.with(DayOfWeek.MONDAY)
