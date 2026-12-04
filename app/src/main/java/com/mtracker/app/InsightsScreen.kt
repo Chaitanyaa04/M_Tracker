@@ -441,24 +441,25 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
         }
         Hairline()
         rows.forEach { row ->
-            val maxBar = max(row.inflow, row.outflow).takeIf { it > 0 } ?: 1.0
-            Column(Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 24.dp, vertical = 12.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    // The date stays bright; the "· Today / · This week" part is deliberately faded.
-                    val parts = row.label.split(" · ", limit = 2)
-                    Text(
-                        buildAnnotatedString {
-                            append(parts[0])
-                            if (parts.size == 2) {
-                                withStyle(SpanStyle(color = L.muted)) { append(" · ${parts[1]}") }
-                            }
-                        },
-                        color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f)
-                    )
-                    Num(inrS(row.net), size = 14.sp, color = if (row.net >= 0) L.green else L.red)
-                    Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
-                }
-                Spacer(Modifier.height(8.dp)); ThinProgress(row.outflow, maxBar, height = 4.dp, fill = L.text.copy(alpha = 0.85f))
+            // No progress bar here: the amount and the drill-down tell the story, and a bar
+            // scaled against the period's own maximum was more noise than signal.
+            Row(
+                Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 24.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // The date stays bright; the "· Today / · This week" part is deliberately faded.
+                val parts = row.label.split(" · ", limit = 2)
+                Text(
+                    buildAnnotatedString {
+                        append(parts[0])
+                        if (parts.size == 2) {
+                            withStyle(SpanStyle(color = L.muted)) { append(" · ${parts[1]}") }
+                        }
+                    },
+                    color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f)
+                )
+                Num(inrS(row.net), size = 14.sp, color = if (row.net >= 0) L.green else L.red)
+                Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
             }
             Hairline()
         }
