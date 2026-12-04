@@ -308,20 +308,20 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
             CashBucket(label, a, b, inflow - outflow, inflow, outflow)
         }
         when (mode) {
-            FLOW_WEEK -> (0 to 5).map { ago ->
+            FLOW_WEEK -> (0..5).map { ago ->
                 val end = now.minusWeeks(ago.toLong()).with(java.time.DayOfWeek.SUNDAY); val start = end.minusDays(6)
                 val a = dayMillis(start); val b = dayMillis(end.plusDays(1))
                 val dateFormat = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
                 val periodLabel = if (ago == 0) "This week" else if (ago == 1) "Last week" else "Week of $dateFormat.format(start) - ${dateFormat.format(end.minusDays(1))}"
                 build(periodLabel, a, b)
             }
-            FLOW_MONTH -> (0 to 5).map { ago ->
+            FLOW_MONTH -> (0..5).map { ago ->
                 val m = now.minusMonths(ago.toLong()); val start = m.withDayOfMonth(1); val end = m.withDayOfMonth(m.lengthOfMonth())
                 val dateFormat = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
                 val periodLabel = if (ago == 0) "This month" else if (ago == 1) "Last month" else "${dateFormat.format(start)} - ${dateFormat.format(end.minusDays(1))}"
                 build(periodLabel, dayMillis(start), dayMillis(end.plusDays(1)))
             }
-            else -> (0 to 6).map { ago ->
+            else -> (0..6).map { ago ->
                 val d = now.minusDays(ago.toLong())
                 val periodLabel = if (ago == 0) "Today" else if (ago == 1) "Yesterday" else "${d}"
                 build(periodLabel, dayMillis(d), dayMillis(d.plusDays(1)))
