@@ -29,6 +29,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -441,7 +444,17 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
             val maxBar = max(row.inflow, row.outflow).takeIf { it > 0 } ?: 1.0
             Column(Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 24.dp, vertical = 12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text(row.label, color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    // The date stays bright; the "· Today / · This week" part is deliberately faded.
+                    val parts = row.label.split(" · ", limit = 2)
+                    Text(
+                        buildAnnotatedString {
+                            append(parts[0])
+                            if (parts.size == 2) {
+                                withStyle(SpanStyle(color = L.muted)) { append(" · ${parts[1]}") }
+                            }
+                        },
+                        color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f)
+                    )
                     Num(inrS(row.net), size = 14.sp, color = if (row.net >= 0) L.green else L.red)
                     Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
                 }
