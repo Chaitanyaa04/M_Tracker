@@ -411,56 +411,30 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
 @Composable
 private fun DrillFilters(sort: String, onSort: (String) -> Unit, flow: String, onFlow: (String) -> Unit, accounts: List<Pair<Long, String>>, account: Long, onAccount: (Long) -> Unit, heads: List<String>, head: String, onHead: (String) -> Unit, merchants: List<String>, merchant: String, onMerchant: (String) -> Unit, lockHead: Boolean, lockMerchant: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Filter pills with active state and improved visual design
+        // Sort: single-select chips. Chip already fills with the accent and swaps to
+        // onAccent text when selected, so no extra modifiers are needed here.
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("NEWEST" to "Newest", "OLDEST" to "Oldest", "HIGH" to "Amount ↓", "LOW" to "Amount ↑").forEach { (k, l) ->
-                Chip(l, sort == k, enabled = sort != null) { onSort(k) }
-                    .background(sort == k ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                    .textColor(sort == k ? L.onAccent : L.text)
+                Chip(l, sort == k) { onSort(k) }
             }
         }
-        // Flow chips with active state
+        // Flow: All / In / Out / Adjustments.
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("ALL" to "All", "IN" to "In", "OUT" to "Out", "ADJ" to "Adjustments").forEach { (k, l) ->
-                Chip(l, flow == k, enabled = flow != null) { onFlow(k) }
-                    .background(flow == k ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                    .textColor(flow == k ? L.onAccent : L.text)
+                Chip(l, flow == k) { onFlow(k) }
+            }
         }
         if (accounts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All accounts", account == 0L, enabled = accounts.size > 0) { onAccount(0L) }
-                
-                .background(account == 0L ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                .textColor(account == 0L ? L.onAccent : L.text)
-            accounts.forEach { (id, name) ->
-                Chip(name, account == id, enabled = accounts.size > 0) { onAccount(id) }
-                    
-                    .background(account == id ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                    .textColor(account == id ? L.onAccent : L.text)
-            }
+            Chip("All accounts", account == 0L) { onAccount(0L) }
+            accounts.forEach { (id, name) -> Chip(name, account == id) { onAccount(id) } }
         }
         if (!lockHead && heads.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All heads", head.isBlank(), enabled = heads.size > 0) { onHead("") }
-                
-                .background(head.isBlank() ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                .textColor(head.isBlank() ? L.onAccent : L.text)
-            heads.take(12).forEach { h ->
-                Chip(h, head == h, enabled = heads.size > 0) { onHead(h) }
-                    
-                    .background(head == h ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                    .textColor(head == h ? L.onAccent : L.text)
-            }
+            Chip("All heads", head.isBlank()) { onHead("") }
+            heads.take(12).forEach { h -> Chip(h, head == h) { onHead(h) } }
         }
         if (!lockMerchant && merchants.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Chip("All merchants", merchant.isBlank(), enabled = merchants.size > 0) { onMerchant("") }
-                
-                .background(merchant.isBlank() ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                .textColor(merchant.isBlank() ? L.onAccent : L.text)
-            merchants.take(12).forEach { m ->
-                Chip(m, merchant == m, enabled = merchants.size > 0) { onMerchant(m) }
-                    
-                    .background(merchant == m ? L.accent : L.surface, shape = RoundedCornerShape(20.dp))
-                    .textColor(merchant == m ? L.onAccent : L.text)
-            }
+            Chip("All merchants", merchant.isBlank()) { onMerchant("") }
+            merchants.take(12).forEach { m -> Chip(m, merchant == m) { onMerchant(m) } }
         }
     }
 }
@@ -500,22 +474,26 @@ private fun SummaryBox(label: String, value: String, color: Color, modifier: Mod
 private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, String>, onOpen: () -> Unit) {
     val amount = if (t.type == "INCOME") t.amount else -t.myAmount
     val who = people[t.personId]
-    val isPerson = t.type.startsWith("PERSON")
     val title = when (t.type) {
-        "TRANSFER" -> "Transfer"
+        "TRANSFER" -> "${names[t.accountId] ?: "Account"} → ${t.toAccountId?.let { names[it] } ?: "Account"}"
         "PERSON_OUT" -> "Lent to ${who ?: "someone"}"
         "PERSON_IN" -> "Received from ${who ?: "someone"}"
         "PERSON_ADJ" -> "${who ?: "Someone"} paid for you"
-        else -> t.note.ifBlank { t.merchant }.ifBlank { t.category }
+        else -> t.merchant.trim().ifBlank { t.category }.ifBlank { "Entry" }
     }
-    // Minimal tile design keeping the head category tile on left
-    Row(Modifier.fillMaxWidth().clickable(onOpen = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Head category tile on left (minimal version)
-        HeadTile(t.category, 36.dp, stored = "minimal")
-        Spacer(Modifier.width(8.dp))
+    val sub = buildList {
+        add(shortDate(t.date))
+        if (t.type != "TRANSFER") add(t.category)
+        names[t.accountId]?.let { add(it) }
+        if (t.excludeFromBudget) add("Adjustment")
+    }.joinToString(" · ")
+    // Minimal ledger-style tile: head icon on the left, description in the middle, amount on the right.
+    Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        HeadTile(t.category, 36.dp)
+        Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Text(title, color = L.text, fontSize = 14.sp, maxLines = 1)
-            Spacer(Modifier.height(1.dp))
+            Spacer(Modifier.height(2.dp))
             Text(sub, color = L.muted, fontSize = 11.sp, maxLines = 1)
         }
         Spacer(Modifier.width(8.dp))
