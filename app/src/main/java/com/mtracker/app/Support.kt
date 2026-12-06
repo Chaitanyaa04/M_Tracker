@@ -20,7 +20,6 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -136,12 +135,10 @@ fun insightSectionLabel(key: String): String = when (key) {
     else -> "Spend by tag"
 }
 
-/** Local settings (SharedPreferences). apps maps packageName -> default accountId (0 = none). */
+/** Local settings (SharedPreferences). watchApps is the set of package names we watch for payment visits. */
 class AppPrefs private constructor(c: Context) {
     private val sp = c.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
     val theme = MutableStateFlow(sp.getString("theme", "OLED") ?: "OLED")        // OLED | PAPER | SOFT_DARK | SYSTEM
-    val delaySec = MutableStateFlow(sp.getInt("delay", 30))
-    val apps = MutableStateFlow(load())
     val checkinHour = MutableStateFlow(sp.getInt("checkin", 21))                   // -1 = off
     val hideBalances = MutableStateFlow(sp.getBoolean("hide", false))
     val onboarded = MutableStateFlow(sp.getBoolean("onboarded", false))
@@ -154,7 +151,6 @@ class AppPrefs private constructor(c: Context) {
     val lastBackup = MutableStateFlow(sp.getLong("lastbackup", 0L))
     val backupFiles = MutableStateFlow(loadBackupFiles())
     val cooldownSec = MutableStateFlow(sp.getInt("cooldown", 120))            // quiet period after a prompt: 10 s to 10 min
-    val liveDetect = MutableStateFlow(sp.getBoolean("live", false))          // instant detection needs a status notification
     /** Payment reminders start on by default; onboarding "No thanks" persists an opt-out. */
     val remindersEnabled = MutableStateFlow(sp.getBoolean("reminders", true))
     val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
@@ -196,8 +192,8 @@ class AppPrefs private constructor(c: Context) {
     /** Heads with a monthly cap but no daily limit, for things that happen only a few times a month. */
     val monthlyOnlyHeads = MutableStateFlow(loadEncodedSet("monthlyonly"))
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
-    /** package -> every account it can pay from. Legacy single-account data is migrated on first read. */
-    val appAccounts = MutableStateFlow(loadAppAccounts())
+    /** package -> apps we watch for a payment visit. Account ids are never stored here. */
+    val watchApps = MutableStateFlow(loadWatchApps())
 
     /** Per-install random secret used to verify internal notification PendingIntents arriving at exported MainActivity. */
     @Volatile private var intentTokenCache: String? = null
@@ -232,10 +228,6 @@ class AppPrefs private constructor(c: Context) {
         intentTokenCache = tok
     }
 
-    private fun load(): Map<String, Long> =
-        (sp.getString("apps", "") ?: "").split(";").filter { it.contains("=") }
-            .associate { val kv = it.split("="); kv[0] to (kv[1].toLongOrNull() ?: 0L) }
-
     private fun loadEncodedSet(key: String): Set<String> =
         (sp.getString(key, "") ?: "").split(';').filter { it.isNotBlank() }
             .mapNotNull { runCatching { Uri.decode(it) }.getOrNull() }.toSet()
@@ -263,18 +255,27 @@ class AppPrefs private constructor(c: Context) {
         return kept + missing
     }
 
-    private fun loadAppAccounts(): Map<String, Set<Long>> {
-        val stored = sp.getString("app_accounts", null)
-        if (stored != null) return AppLinks.decode(stored)
-        val migrated = load().mapNotNull { (pkg, id) ->
-            if (id > 0L) pkg to setOf(id) else null
-        }.toMap()
-        sp.edit().putString("app_accounts", AppLinks.encode(migrated)).apply()
-        return migrated
+    /**
+     * Read the apps we watch for payment visits. Fresh installs read the new `watchapps` key;
+     * older installs migrate just the package names from the old per-app account maps, so the
+     * user keeps their chosen apps while the account ids are dropped.
+     */
+    private fun loadWatchApps(): Set<String> {
+        val stored = sp.getString("watchapps", null)
+        val apps: Set<String> = if (stored != null) {
+            stored.split(';').filter { it.isNotBlank() }.toSet()
+        } else {
+            val accounts = sp.getString("app_accounts", "") ?: ""
+            val legacy = sp.getString("apps", "") ?: ""
+            (accounts.split(';') + legacy.split(';'))
+                .mapNotNull { it.substringBefore('=').trim().takeIf { p -> p.isNotEmpty() } }
+                .toSet()
+        }
+        sp.edit().putString("watchapps", apps.joinToString(";")).apply()
+        return apps
     }
 
     fun setTheme(v: String) { theme.value = v; sp.edit().putString("theme", v).apply() }
-    fun setDelay(v: Int) { delaySec.value = v; sp.edit().putInt("delay", v).apply() }
     fun setCheckin(v: Int) { checkinHour.value = v; sp.edit().putInt("checkin", v).apply() }
     fun setHide(v: Boolean) { hideBalances.value = v; sp.edit().putBoolean("hide", v).apply() }
     fun setOnboarded(v: Boolean) { onboarded.value = v; sp.edit().putBoolean("onboarded", v).apply() }
@@ -336,7 +337,6 @@ class AppPrefs private constructor(c: Context) {
         setPrompt(pkg, now)
         return true
     }
-    fun setLive(v: Boolean) { liveDetect.value = v; sp.edit().putBoolean("live", v).apply() }
     fun setRemindersEnabled(v: Boolean) { remindersEnabled.value = v; sp.edit().putBoolean("reminders", v).apply() }
     fun setLastScan(v: Long) { lastScan.value = v; sp.edit().putLong("lastscan", v).apply() }
     fun setUpdateCheck(v: Boolean) { updateCheck.value = v; sp.edit().putBoolean("updcheck", v).apply() }
@@ -420,61 +420,17 @@ class AppPrefs private constructor(c: Context) {
         sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
     }
     fun setParenNegatives(v: Boolean) { parenNegatives.value = v; sp.edit().putBoolean("negparen", v).apply() }
-    /** Every "Wrong call" makes that app need a longer visit before we ask again. */
-    fun wrongCount(pkg: String): Int = (sp.getString("wrong", "") ?: "").split(";").firstOrNull { it.startsWith("$pkg=") }?.substringAfter("=")?.toIntOrNull() ?: 0
-    fun bumpWrong(pkg: String) {
-        val m = (sp.getString("wrong", "") ?: "").split(";").filter { it.contains("=") }.associate { it.substringBefore("=") to (it.substringAfter("=").toIntOrNull() ?: 0) }.toMutableMap()
-        m[pkg] = (m[pkg] ?: 0) + 1
-        sp.edit().putString("wrong", m.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    /** Remember which apps the user wants watched. No account or amount is stored. */
+    fun setWatched(pkg: String, on: Boolean) {
+        if (pkg.isBlank()) return
+        val next = if (on) watchApps.value + pkg else watchApps.value - pkg
+        watchApps.value = next
+        sp.edit().putString("watchapps", next.sorted().joinToString(";")).apply()
     }
-    fun minDwellMs(pkg: String): Long = minOf(90_000L, 15_000L + wrongCount(pkg) * 10_000L)
-    fun setAppAccounts(pkg: String, ids: Set<Long>) {
-        val clean = ids.filter { it > 0L }.distinct().toSet()
-        val all = appAccounts.value.toMutableMap()
-        if (clean.isEmpty()) all.remove(pkg) else all[pkg] = clean
-        appAccounts.value = all
-        sp.edit().putString("app_accounts", AppLinks.encode(all)).apply()
-
-        // Keep the old key in sync so an older build or a rollback still sees a valid app.
-        val legacy = apps.value.toMutableMap()
-        if (clean.isEmpty()) legacy.remove(pkg) else legacy[pkg] = clean.minOrNull() ?: 0L
-        apps.value = legacy
-        sp.edit().putString("apps", legacy.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
-    }
-
-    fun toggleAppAccount(pkg: String, accountId: Long) {
-        val current = appAccounts.value[pkg].orEmpty()
-        setAppAccounts(pkg, if (accountId in current) current - accountId else current + accountId)
-    }
-
-    fun appsForAccount(accountId: Long): Set<String> =
-        appAccounts.value.filter { (_, ids) -> accountId in ids }.keys
-
-    /** First linked account in the user's saved order; the sheet still lets them change it. */
-    fun preferredAccount(pkg: String): Long? {
-        val ids = appAccounts.value[pkg].orEmpty()
-        return accountOrder.value.firstOrNull { it in ids } ?: ids.minOrNull()
-    }
-
-    /** Legacy entry point: adding an app still starts with one sensible account. */
-    fun setApp(pkg: String, accountId: Long?) =
-        setAppAccounts(pkg, accountId?.takeIf { it > 0L }?.let { setOf(it) } ?: emptySet())
 
     companion object {
         @Volatile private var i: AppPrefs? = null
         fun get(c: Context): AppPrefs = i ?: synchronized(this) { i ?: AppPrefs(c).also { i = it } }
-    }
-}
-
-/** Per-app cooldown so rapid open/minimise doesn't spam reminders. */
-object Cooldown {
-    private val m = ConcurrentHashMap<String, Long>()
-    fun tryStart(pkg: String, windowMs: Long): Boolean {
-        val now = System.currentTimeMillis()
-        val last = m[pkg]
-        if (last != null && now - last < windowMs) return false
-        m[pkg] = now
-        return true
     }
 }
 
@@ -512,16 +468,10 @@ object Perms {
 }
 
 object MonitorController {
-    /** Quiet mode (default): a ~15 min background scan, no persistent notification.
-     *  Instant mode (opt-in): foreground service with a small status notification. */
+    /** One quiet ~15 min background scan. No foreground service and no status notification. */
     fun sync(c: Context) {
         val p = AppPrefs.get(c)
-        val have = p.remindersEnabled.value && p.appAccounts.value.isNotEmpty() && Perms.usage(c)
-        val live = have && p.liveDetect.value
-        val i = Intent(c, AppLaunchMonitorService::class.java)
-        try {
-            if (live) ContextCompat.startForegroundService(c, i) else c.stopService(i)
-        } catch (e: Exception) { /* retried on next app resume */ }
-        UsageScanScheduler.sync(c, have && !p.liveDetect.value)
+        val have = p.remindersEnabled.value && p.watchApps.value.isNotEmpty() && Perms.usage(c)
+        UsageScanScheduler.sync(c, have)
     }
 }

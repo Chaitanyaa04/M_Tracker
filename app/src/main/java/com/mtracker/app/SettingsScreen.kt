@@ -354,14 +354,9 @@ private fun SecurityPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: 
 private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val p = vm.prefs
-    val live by p.liveDetect.collectAsState()
     val remindersOn by p.remindersEnabled.collectAsState()
     val cd by p.cooldownSec.collectAsState()
-    val delay by p.delaySec.collectAsState()
-    val links by p.appAccounts.collectAsState()
-    val allAccs by vm.orderedAccounts.collectAsState()
-    val accs = remember(allAccs) { allAccs.filter { !it.archived } }
-    var editingPkg by remember { mutableStateOf<String?>(null) }
+    val watch by p.watchApps.collectAsState()
     var installed by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var browse by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
@@ -370,7 +365,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val usageOk = remember(tick) { Perms.usage(ctx) }
     val notifOk = remember(tick) { Perms.notifications(ctx) }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val suggested = remember(installed, links) { installed.filter { looksLikePayment(it.first, it.second) && it.second !in links }.take(6) }
+    val suggested = remember(installed, watch) { installed.filter { looksLikePayment(it.first, it.second) && it.second !in watch }.take(6) }
 
     SubPage("Payment reminders", onBack) {
         item {
@@ -386,47 +381,32 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                         MonitorController.sync(ctx)
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("Quietly", !live) { p.setLive(false); MonitorController.sync(ctx) }
-                    Chip("Instantly", live) { p.setLive(true); MonitorController.sync(ctx) }
-                    InfoTip(if (!live) "Checks about every 15 minutes. Short glances are ignored; nothing sits in your notification shade."
-                            else "Asks after a short delay. Android needs a small status notification while this is on.")
-                }
-                if (live) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120).forEach { (l, s) -> Chip(l, delay == s) { p.setDelay(s) } }
-                }
+                InfoTip("Checks about every 15 minutes. Short glances are ignored, and one summary replaces repeated prompts.")
                 UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
                 if (!Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
                 else if (!notifOk) MonoButton("Open notification settings", {
                     ctx.openSafely(Perms.notificationSettings(ctx))
                 }, filled = false)
                 StatusPill(DetectStatus("Payment prompts", remindersOn && usageOk && notifOk), null)
-                CapInfo("Quiet period", "After one prompt, that app stays quiet for this long. Wrong calls make it less eager.", color = L.text)
+                CapInfo("Quiet period", "After one prompt, that app stays quiet for this long.", color = L.text)
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120, "5m" to 300, "10m" to 600).forEach { (l, s2) -> Chip(l, cd == s2) { p.setCooldown(s2) } }
                 }
             }
         }
-        item { Cap("Apps I pay with", Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp), color = L.text) }
+        item { Cap("Apps I watch", Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp), color = L.text) }
         item {
-            if (links.isEmpty()) Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
+            if (watch.isEmpty()) Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
             else Panel(Modifier.padding(horizontal = 16.dp)) {
-                val pkgs = links.keys.toList().sorted()
+                val pkgs = watch.toList().sorted()
                 pkgs.forEachIndexed { i, pkg ->
                     val label = remember(pkg) { Perms.label(ctx, pkg) }
-                    val names = links[pkg].orEmpty().mapNotNull { id -> accs.firstOrNull { it.id == id }?.name }
                     Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIcon(pkg, 42.dp)
                         Spacer(Modifier.width(14.dp))
-                        Column(Modifier.weight(1f).clickable { editingPkg = pkg }) {
-                            Text(label, color = L.text, fontSize = 15.sp, maxLines = 1)
-                            Text(
-                                if (names.isEmpty()) "No account · tap to choose" else "Pays from ${names.joinToString(", ")}",
-                                color = if (names.isEmpty()) L.muted else L.accent, fontSize = 12.sp, maxLines = 2
-                            )
-                        }
+                        Text(label, color = L.text, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
                         Icon(Icons.Rounded.Close, "Remove", tint = L.muted,
-                            modifier = Modifier.size(22.dp).clickable { p.setApp(pkg, null); MonitorController.sync(ctx) })
+                            modifier = Modifier.size(22.dp).clickable { p.setWatched(pkg, false); MonitorController.sync(ctx) })
                     }
                     if (i < pkgs.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                 }
@@ -440,7 +420,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                         Column(
                             Modifier.width(92.dp).clip(RoundedCornerShape(18.dp)).clickable {
                                 p.setRemindersEnabled(true)
-                                p.setApp(pkg, defaultAccount(label, accs)); MonitorController.sync(ctx)
+                                p.setWatched(pkg, true); MonitorController.sync(ctx)
                             }.padding(vertical = 10.dp),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
@@ -464,44 +444,16 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
             Column(Modifier.padding(horizontal = 24.dp)) { Cap("Add an app", color = L.text); Spacer(Modifier.height(8.dp)); Field("Search", q, { q = it }, autoFocus = true) }
             LazyColumn(Modifier.heightIn(max = 520.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
                 lazyItems(shown, key = { it.second }) { (label, pkg) ->
-                    val on = links.containsKey(pkg)
+                    val on = pkg in watch
                     Row(Modifier.fillMaxWidth().clickable {
                         if (!on) p.setRemindersEnabled(true)
-                        p.setApp(pkg, if (on) null else defaultAccount(label, accs)); MonitorController.sync(ctx)
+                        p.setWatched(pkg, !on); MonitorController.sync(ctx)
                     }.padding(24.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
                         AppIcon(pkg, 38.dp); Spacer(Modifier.width(14.dp))
                         Text(label, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1)
                         Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = L.accent, checkmarkColor = L.onAccent, uncheckedColor = L.muted))
                     }
                 }
-            }
-        }
-    }
-
-    editingPkg?.let { pkg ->
-        val label = remember(pkg) { Perms.label(ctx, pkg) }
-        ModalBottomSheet(onDismissRequest = { editingPkg = null }, containerColor = L.surface,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
-            Column(Modifier.padding(horizontal = 24.dp)) {
-                Cap("Accounts for $label", color = L.text)
-                Text("Pick every account this app can pay from.", color = L.muted, fontSize = 12.sp)
-                Spacer(Modifier.height(8.dp))
-                if (accs.isEmpty()) Text("Add an account first.", color = L.muted, fontSize = 13.sp)
-                LazyColumn(Modifier.heightIn(max = 440.dp)) {
-                    items(accs, key = { it.id }) { a ->
-                        val on = links[pkg].orEmpty().contains(a.id)
-                        Row(Modifier.fillMaxWidth().clickable {
-                            p.setRemindersEnabled(true)
-                            p.toggleAppAccount(pkg, a.id); MonitorController.sync(ctx)
-                        }.padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(a.name, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                            Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = L.accent, checkmarkColor = L.onAccent, uncheckedColor = L.muted))
-                        }
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                MonoButton("Done", { editingPkg = null })
-                Spacer(Modifier.height(24.dp))
             }
         }
     }

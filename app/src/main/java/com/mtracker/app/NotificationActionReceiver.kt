@@ -16,7 +16,6 @@ class NotificationActionReceiver : BroadcastReceiver() {
         // Wrong call is safe even with App Lock: it only deletes a prompt, never a ledger row.
         if (i.action == Extras.ACTION_WRONG) {
             nm.cancel(nid)
-            i.getStringExtra(Extras.PKG)?.let { AppPrefs.get(c).bumpWrong(it) }
             if (pid != 0L) async(c) { it.dao().deletePending(pid) }
             return
         }

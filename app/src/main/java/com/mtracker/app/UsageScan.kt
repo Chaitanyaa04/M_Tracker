@@ -10,10 +10,13 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
 
+/** A visit shorter than this is a glance, not a payment. Flat and predictable. */
+private const val MIN_DWELL_MS = 20_000L
+
 /**
  * Quiet detection. Every ~15 minutes, look back at which payment apps you actually USED:
- *  - a visit must last long enough (learned per app: every "wrong call" raises the bar),
- *  - visits within 5 minutes of each other are one visit,
+ *  - a visit must last at least MIN_DWELL_MS,
+ *  - brief resumes within 5 seconds are stitched into one visit,
  *  - and ONE summary notification is sent, so repeated opens never spam you.
  * No foreground service, no always-on notification.
  */
@@ -23,8 +26,8 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
     override suspend fun doWork(): Result {
         val c = applicationContext
         val p = AppPrefs.get(c)
-        val links = p.appAccounts.value
-        if (!p.remindersEnabled.value || links.isEmpty() || !Perms.usage(c)) return Result.success()
+        val watch = p.watchApps.value
+        if (!p.remindersEnabled.value || watch.isEmpty() || !Perms.usage(c)) return Result.success()
         val now = System.currentTimeMillis()
         val since = p.lastScan.value.takeIf { it > 0 } ?: (now - 15 * 60_000)
 
@@ -37,7 +40,7 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         while (ev.hasNextEvent()) {
             ev.getNextEvent(e)
             val pkg = e.packageName
-            if (pkg !in links) continue
+            if (pkg !in watch) continue
             when (e.eventType) {
                 UsageEvents.Event.ACTIVITY_RESUMED -> {
                     val s = sessions[pkg]
@@ -52,9 +55,9 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         val dao = AppDatabase.get(c).dao()
         var added = 0
         for ((pkg, start, dur) in visits.sortedBy { it.second }) {
-            if (dur < p.minDwellMs(pkg)) continue                                  // a glance, not a payment
+            if (dur < MIN_DWELL_MS) continue                                       // a glance, not a payment
             if (!p.tryClaimPrompt(pkg, start, p.cooldownMs())) continue             // still inside the quiet period
-            dao.insertPending(Pending(time = start, pkg = pkg, label = Perms.label(c, pkg), accountId = p.preferredAccount(pkg) ?: 0L))
+            dao.insertPending(Pending(time = start, pkg = pkg, label = Perms.label(c, pkg), accountId = 0L))
             added++
         }
         p.setLastScan(now)

@@ -239,7 +239,7 @@ private fun FloatingNav(tab: Int, showSettings: Boolean, onTab: (Int) -> Unit, o
 @Composable
 private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val ctx = LocalContext.current
-    val apps by vm.prefs.apps.collectAsState()
+    val watchApps by vm.prefs.watchApps.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var lastBack by remember { mutableLongStateOf(0L) }
@@ -297,7 +297,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
         val pr = vm.prefs
         if (pr.updateCheck.value && System.currentTimeMillis() - pr.lastUpdateCheck.value > 12 * 3_600_000L) Updater.check(ctx)
     }
-    LaunchedEffect(apps) { MonitorController.sync(ctx) }
+    LaunchedEffect(watchApps) { MonitorController.sync(ctx) }
 
     val notifPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) {

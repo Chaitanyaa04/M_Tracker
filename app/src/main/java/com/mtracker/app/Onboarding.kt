@@ -53,15 +53,6 @@ fun loadLaunchables(c: Context): List<Pair<String, String>> {
 fun looksLikePayment(label: String, pkg: String) =
     pkg in KNOWN_PAYMENT_PKGS || PAY_WORDS.any { label.contains(it, true) || pkg.contains(it, true) }
 
-fun defaultAccount(label: String, accs: List<Account>): Long {
-    val active = accs.filter { !it.archived }
-    val w = label.trim().split(" ").first()
-    return if (w.length < 3) 0L
-    else active.firstOrNull { it.isDefault }?.id
-        ?: active.firstOrNull { it.name.contains(w, ignoreCase = true) }?.id
-        ?: active.firstOrNull()?.id ?: 0L
-}
-
 fun openAppInfo(c: Context) {
     c.openSafely(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.packageName)))
 }
@@ -115,13 +106,9 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
     }
     val last = 3
 
-    LaunchedEffect(wantReminders, suggested, accs) {
+    LaunchedEffect(wantReminders, suggested) {
         vm.prefs.setRemindersEnabled(wantReminders)
-        suggested.forEach { (label, pkg) ->
-            val linked = vm.prefs.apps.value.containsKey(pkg)
-            if (wantReminders && !linked) vm.prefs.setApp(pkg, defaultAccount(label, accs))
-            else if (!wantReminders && linked) vm.prefs.setApp(pkg, null)
-        }
+        suggested.forEach { (_, pkg) -> vm.prefs.setWatched(pkg, wantReminders) }
     }
 
     Column(Modifier.fillMaxSize().background(L.bg).statusBarsPadding().navigationBarsPadding().padding(28.dp)) {

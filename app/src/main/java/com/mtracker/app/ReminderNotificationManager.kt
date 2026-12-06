@@ -8,10 +8,6 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 private const val PI_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -30,10 +26,8 @@ fun activityPi(c: Context, rc: Int, type: String?, extra: Intent.() -> Unit = {}
 
 object ReminderNotifier {
     const val CH = "reminders"
-    const val CH_MONITOR = "monitor"
     const val CH_CHECKIN = "checkin"
     const val CH_UPDATE = "updates"
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun ensureChannels(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -42,7 +36,6 @@ object ReminderNotifier {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             }
         )
-        nm.createNotificationChannel(NotificationChannel(CH_MONITOR, "Instant detection status", NotificationManager.IMPORTANCE_MIN))
         nm.createNotificationChannel(
             NotificationChannel(CH_CHECKIN, "Daily check-in", NotificationManager.IMPORTANCE_DEFAULT).apply {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
@@ -55,20 +48,7 @@ object ReminderNotifier {
         )
     }
 
-    /** One prompt per quiet period (10 s to 10 min). No amount or merchant is read from anywhere. */
-    fun show(c: Context, pkg: String, label: String, accountId: Long) {
-        val app = c.applicationContext
-        scope.launch {
-            val p = AppPrefs.get(app)
-            val now = System.currentTimeMillis()
-            if (!p.tryClaimPrompt(pkg, now, p.cooldownMs())) return@launch
-            val pid = AppDatabase.get(app).dao().insertPending(
-                Pending(time = now, pkg = pkg, label = label, accountId = accountId)
-            )
-            post(app, pid, pkg, label, accountId)
-        }
-    }
-
+    /** One summary for the latest quiet scan. No amount or merchant is read from anywhere. */
     @SuppressLint("MissingPermission")
     fun summary(c: Context, count: Int) {
         ensureChannels(c)
@@ -118,56 +98,6 @@ object ReminderNotifier {
             .setAutoCancel(true)
             .setContentIntent(activityPi(c, 8004, null) { putExtra(Extras.OPEN, "data") })
             .build())
-    }
-
-    @SuppressLint("MissingPermission")
-    private fun post(c: Context, pid: Long, pkg: String, label: String, accountId: Long) {
-        ensureChannels(c)
-        val nm = NotificationManagerCompat.from(c)
-        if (!nm.areNotificationsEnabled()) return
-        val nid = pendingNotificationId(pid)
-        val appLocked = AppPrefs.get(c).lockEnabled.value
-
-        // Opening Expense / Income only creates an empty draft. No ledger write happens from the notification.
-        fun draft(type: String, rc: Int) = activityPi(c, nid * 8 + rc, type) {
-            putExtra(Extras.ACCOUNT, accountId)
-            putExtra(Extras.NOTIF_ID, nid)
-            putExtra(Extras.PENDING, pid)
-        }
-        val wrong = PendingIntent.getBroadcast(
-            c, nid * 8 + 3,
-            Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_WRONG).setPackage(c.packageName)
-                .putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.PKG, pkg).putExtra(Extras.PENDING, pid),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val pub = NotificationCompat.Builder(c, CH)
-            .setSmallIcon(R.drawable.ic_stat_rupee)
-            .setContentTitle("Arthak")
-            .setContentText("Payment reminder — unlock to view")
-            .build()
-
-        val b = NotificationCompat.Builder(c, CH)
-            .setSmallIcon(R.drawable.ic_stat_rupee)
-            .setContentTitle("Did you pay via $label?")
-            .setContentText(
-                if (appLocked) "Open Arthak and unlock to log it."
-                else "Choose expense, income or wrong call. You enter the details."
-            )
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
-            .setPublicVersion(pub)
-            .setAutoCancel(true).setOnlyAlertOnce(true)
-            .setTimeoutAfter(30 * 60_000L)   // it also stays in the app under "Unlogged payments"
-            .setContentIntent(draft("EXPENSE", 0))
-
-        if (!appLocked) {
-            b.addAction(0, "Expense", draft("EXPENSE", 1))
-            b.addAction(0, "Income", draft("INCOME", 2))
-            b.addAction(0, "Wrong call", wrong)
-        }
-        nm.notify(nid, b.build())
     }
 }
 

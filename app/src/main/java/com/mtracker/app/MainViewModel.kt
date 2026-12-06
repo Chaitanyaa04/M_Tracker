@@ -308,7 +308,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissPending(p: Pending) = viewModelScope.launch {
         repo.deletePending(p.id)
-        prefs.bumpWrong(p.pkg)   // dismissing = a wrong call: be a bit less eager about this app
         NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(p.id))
     }
 
