@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
@@ -20,6 +21,8 @@ import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -75,7 +78,12 @@ fun trendSeries(txns: List<Txn>, days: Int, now: LocalDate = LocalDate.now()): L
 
 private fun prettyDate(ms: Long): String = DateTimeFormatter.ofPattern("d MMM yy", Locale.ENGLISH)
     .format(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate())
-private fun rangeText(from: Long, to: Long): String = "${prettyDate(from)} - ${prettyDate((to - 86_400_000L).coerceAtLeast(from))}"
+private fun rangeText(from: Long, to: Long): String =
+    "${prettyDate(from)} – ${prettyDate((to - 86_400_000L).coerceAtLeast(from))}"
+
+/** Whole days in a half-open range, for the "92 days" hint under the period. */
+private fun dayCount(from: Long, to: Long): Long =
+    if (from <= 0L) 0L else ((to - from) / 86_400_000L).coerceAtLeast(0L)
 
 /** Cash-flow labels: the date comes first, then a dot and Today / Yesterday / This week. */
 private val CASH_DAY_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
@@ -95,13 +103,11 @@ private fun cashDayLabel(d: LocalDate, today: LocalDate): String {
     }
 }
 
-/** "7–13 Dec · This week" for same-month weeks, "29 Dec – 4 Jan" across months. */
-private fun cashWeekLabel(start: LocalDate, end: LocalDate, today: LocalDate): String {
-    val range = when {
-        start.year != end.year -> "${cashDay(start, true)} – ${cashDay(end, true)}"
-        start.month == end.month -> "${start.dayOfMonth}–${end.dayOfMonth} ${CASH_MONTH_SHORT_FMT.format(start)}"
-        else -> "${cashDay(start)} – ${cashDay(end)}"
-    }
+/** "20 Nov – 27 Nov · This week": the end is the next Monday, so the span is unambiguous. */
+private fun cashWeekLabel(start: LocalDate, endExclusive: LocalDate, today: LocalDate): String {
+    val range = if (start.year != endExclusive.year)
+        "${cashDay(start, true)} – ${cashDay(endExclusive, true)}"
+    else "${cashDay(start)} – ${cashDay(endExclusive)}"
     val thisMonday = today.with(DayOfWeek.MONDAY)
     return when (start) {
         thisMonday -> "$range · This week"
@@ -121,18 +127,19 @@ private fun cashMonthLabel(start: LocalDate, ago: Int): String {
 
 private fun selectedRange(range: Int, cFrom: Long, cTo: Long, now: LocalDate = LocalDate.now()): Pair<Long, Long> {
     if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) return cFrom to cTo
+    val end = dayMillis(now.plusDays(1))
     return when (range.coerceIn(0, 4)) {
-        0 -> dayMillis(now.minusDays(29)) to Long.MAX_VALUE
-        1 -> dayMillis(now.minusDays(89)) to Long.MAX_VALUE
-        2 -> dayMillis(now.minusDays(181)) to Long.MAX_VALUE
-        3 -> dayMillis(now.minusDays(364)) to Long.MAX_VALUE
-        else -> 0L to Long.MAX_VALUE
+        0 -> dayMillis(now.minusDays(29)) to end
+        1 -> dayMillis(now.minusDays(89)) to end
+        2 -> dayMillis(now.minusDays(181)) to end
+        3 -> dayMillis(now.minusDays(364)) to end
+        else -> 0L to end
     }
 }
 private fun previousRange(range: Int, cFrom: Long, cTo: Long, now: LocalDate = LocalDate.now()): Pair<Long, Long>? {
     if (range in 0..3) {
         val days = listOf(30L, 90L, 182L, 365L)[range]
-        return dayMillis(now.minusDays(days * 2 - 1)) to dayMillis(now.minusDays(days))
+        return dayMillis(now.minusDays(days * 2 - 1)) to dayMillis(now.minusDays(days - 1))
     }
     if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) {
         val fromDate = Instant.ofEpochMilli(cFrom).atZone(ZoneId.systemDefault()).toLocalDate()
@@ -157,18 +164,23 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     var range by rememberSaveable { mutableIntStateOf(1) }
     var cFrom by rememberSaveable { mutableLongStateOf(0L) }
     var cTo by rememberSaveable { mutableLongStateOf(0L) }
-    var picker by rememberSaveable { mutableStateOf(false) }
     var flowMode by rememberSaveable { mutableIntStateOf(FLOW_WEEK) }
     var weekOffset by rememberSaveable { mutableIntStateOf(0) }
     var drill by remember { mutableStateOf<DrillRequest?>(null) }
     val savedSections by vm.prefs.insightsOrder.collectAsState()
+    val hiddenKeys by vm.prefs.insightsHidden.collectAsState()
+    var hiddenSheet by remember { mutableStateOf(false) }
+    var periodSheet by remember { mutableStateOf(false) }
     val sections = remember(savedSections) {
         savedSections.filterNot { it.startsWith("-") }.map { it.removePrefix("-") }
     }
+    // "Keep out of Insights" is a view-only filter: ledger, balances and budgets are untouched.
+    val visibleTxns = remember(txns, hiddenKeys) { txns.filter { insightHideKey(it) !in hiddenKeys } }
+    val hiddenTxns = remember(txns, hiddenKeys) { txns.filter { insightHideKey(it) in hiddenKeys } }
 
     val now = LocalDate.now()
     val (lo, hi) = selectedRange(range, cFrom, cTo, now)
-    val ex = remember(txns, lo, hi) { txns.filter { isSpendTxn(it) && inRange(it.date, lo, hi) } }
+    val ex = remember(visibleTxns, lo, hi) { visibleTxns.filter { isSpendTxn(it) && inRange(it.date, lo, hi) } }
     val total = ex.sumOf { it.myAmount }
     val cats = ex.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }.toList().sortedByDescending { it.second }
     val merchants = ex.filter { it.merchant.isNotBlank() }.groupBy { it.merchant.trim() }
@@ -182,40 +194,62 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val active = byDate.size.coerceAtLeast(1)
     val avg = total / active
     val prev = previousRange(range, cFrom, cTo, now)
-    val prevSpend = prev?.let { (pLo, pHi) -> txns.filter { isSpendTxn(it) && inRange(it.date, pLo, pHi) }.sumOf { it.myAmount } } ?: 0.0
+    val prevSpend = prev?.let { (pLo, pHi) -> visibleTxns.filter { isSpendTxn(it) && inRange(it.date, pLo, pHi) }.sumOf { it.myAmount } } ?: 0.0
     val hasPrev = prev != null && prevSpend > 0.0
     val chg = if (hasPrev) ((total - prevSpend) / prevSpend) * 100 else 0.0
     val up = total >= prevSpend
     val periodLabel = if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) rangeText(cFrom, cTo)
         else listOf("Last 30 days", "Last 3 months", "Last 6 months", "Last year", "All time")[range.coerceIn(0, 4)]
+    val periodDetail = when {
+        range == 4 -> "Everything you have recorded"
+        lo <= 0L -> "Everything you have recorded"
+        else -> "${rangeText(lo, hi)} · ${dayCount(lo, hi)} days"
+    }
 
     LazyColumn(modifier.fillMaxSize().background(L.bg)) {
         stickyHeader {
             Column(Modifier.fillMaxWidth().background(L.bg).padding(horizontal = 24.dp, vertical = 10.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Cap("Period", color = L.text); Spacer(Modifier.weight(1f))
-                    if (range == RANGE_CUSTOM && cFrom > 0L && cTo > cFrom) Text(rangeText(cFrom, cTo), color = L.muted, fontSize = 12.sp)
+                    Cap("Period", color = L.text)
+                    Spacer(Modifier.weight(1f))
+                    if (hiddenTxns.isNotEmpty()) {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(20.dp)).clickable { hiddenSheet = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.VisibilityOff, null, tint = L.muted, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("${hiddenTxns.size} hidden", color = L.muted, fontSize = 11.sp)
+                        }
+                    }
                 }
+                Spacer(Modifier.height(3.dp))
+                Text(periodDetail, color = L.muted, fontSize = 12.sp)
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("1M", "3M", "6M", "1Y", "All", "Custom").forEachIndexed { i, l -> Chip(l, range == i) { if (i == RANGE_CUSTOM) picker = true else range = i } }
+                    listOf("1M", "3M", "6M", "1Y", "All", "Custom").forEachIndexed { i, l ->
+                        Chip(l, range == i) { if (i == RANGE_CUSTOM) periodSheet = true else range = i }
+                    }
                 }
             }
             Hairline()
         }
         item {
             Column(Modifier.padding(24.dp)) {
-                Cap("Total spend · $periodLabel", color = L.text)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Total spend · $periodLabel", Modifier.weight(1f), color = L.text)
+                    // The exclusion rule matters, but not on every glance: it lives behind the info dot.
+                    InfoTip("Excludes balance adjustments, budget-excluded rows and anything you keep out of Insights.")
+                }
                 Spacer(Modifier.height(8.dp))
                 Num(inr(total), size = 48.sp, weight = FontWeight.Light)
-                Spacer(Modifier.height(6.dp))
-                Text("Excludes balance adjustments and budget-excluded rows.", color = L.muted, fontSize = 12.sp)
             }
         }
         sections.forEach { section ->
             when (section) {
                 "cashflow" -> item {
-                    CashFlow(txns, flowMode, { flowMode = it }) { b ->
+                    CashFlow(visibleTxns, flowMode, { flowMode = it }) { b ->
                         drill = DrillRequest(DrillKind.TRANSACTIONS, b.label, rangeText(b.from, b.to), b.from, b.to)
                     }
                 }
@@ -286,19 +320,168 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
         item { Spacer(Modifier.height(40.dp)) }
     }
 
-    drill?.let { d -> DrillSheet(d, txns, names, peopleNames, vm) { drill = null } }
-    if (picker) DatePickerDialog(LocalContext.current, { _, y, m, d ->
-        val s = dayMillis(LocalDate.of(y, m + 1, d))
-        if (cFrom == 0L || cTo != 0L) { cFrom = s; cTo = 0L }
-        else {
-            if (s >= cFrom) cTo = dayMillis(LocalDate.of(y, m + 1, d).plusDays(1))
-            else { cTo = dayMillis(Instant.ofEpochMilli(cFrom).atZone(ZoneId.systemDefault()).toLocalDate().plusDays(1)); cFrom = s }
-            range = RANGE_CUSTOM; picker = false
+    drill?.let { d -> DrillSheet(d, visibleTxns, names, peopleNames, vm) { drill = null } }
+    if (periodSheet) CustomPeriodSheet(
+        cFrom = cFrom, cTo = cTo,
+        onApply = { f, t -> cFrom = f; cTo = t; range = RANGE_CUSTOM; periodSheet = false },
+        onDismiss = { periodSheet = false }
+    )
+    if (hiddenSheet) HiddenInsightsSheet(
+        hidden = hiddenTxns, names = names, people = peopleNames,
+        onRestore = { vm.prefs.setInsightHidden(it, false) },
+        onOpen = { hiddenSheet = false; if (!it.type.startsWith("PERSON")) vm.edit(it) },
+        onDismiss = { hiddenSheet = false }
+    )
+}
+
+/**
+ * Notion-style range calendar: tap a start date, then an end date, and the days in between
+ * fill with one accent band while both ends stay emphasised. Apply only lights up once there
+ * is a real span, so an accidental single tap can never replace the period.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CustomPeriodSheet(cFrom: Long, cTo: Long, onApply: (Long, Long) -> Unit, onDismiss: () -> Unit) {
+    val today = LocalDate.now()
+    val zone = ZoneId.systemDefault()
+    fun monthStart(d: LocalDate) = d.withDayOfMonth(1)
+    fun utc(d: LocalDate): Long = d.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+    fun local(ms: Long): LocalDate = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC).toLocalDate()
+
+    val initialFrom = if (cFrom > 0L) Instant.ofEpochMilli(cFrom).atZone(zone).toLocalDate() else null
+    val initialTo = if (initialFrom != null && cTo > cFrom)
+        Instant.ofEpochMilli(cTo - 1).atZone(zone).toLocalDate() else null
+    val picker = rememberDateRangePickerState(
+        initialSelectedStartDateMillis = initialFrom?.let { utc(it) },
+        initialSelectedEndDateMillis = initialTo?.let { utc(it) }
+    )
+
+    val startMs = picker.selectedStartDateMillis
+    val endMs = picker.selectedEndDateMillis
+    val startDay = startMs?.let { local(it) }
+    val endDay = endMs?.let { local(it) }
+    val valid = startDay != null && endDay != null
+    val fmt = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+    val days = if (startDay != null && endDay != null) {
+        val endEx = if (endDay.isAfter(startDay)) endDay.plusDays(1) else startDay.plusDays(1)
+        ChronoUnit.DAYS.between(startDay, endEx)
+    } else 0L
+    val detail = when {
+        startDay != null && endDay != null ->
+            "${fmt.format(startDay)} – ${fmt.format(endDay)} · $days day${if (days == 1L) "" else "s"}"
+        else -> "Tap a start date, then an end date"
+    }
+
+    fun applyRange(f: LocalDate, endExclusive: LocalDate) {
+        val safeEnd = if (endExclusive.isAfter(f)) endExclusive else f.plusDays(1)
+        picker.setSelection(utc(f), utc(safeEnd.minusDays(1)))
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
+    ) {
+        Column(
+            Modifier.fillMaxWidth().fillMaxHeight(0.94f).imePadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+        ) {
+            SheetHeader("Custom period", detail, onDismiss)
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("This month", "Last month", "Last 90 days", "This year").forEach { label ->
+                    Chip(label, false) {
+                        when (label) {
+                            "This month" -> applyRange(monthStart(today), today.plusDays(1))
+                            "Last month" -> applyRange(monthStart(today.minusMonths(1)), monthStart(today))
+                            "Last 90 days" -> applyRange(today.minusDays(89), today.plusDays(1))
+                            else -> applyRange(LocalDate.of(today.year, 1, 1), today.plusDays(1))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            DateRangePicker(
+                state = picker,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                title = null,
+                headline = null,
+                showModeToggle = false
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                MonoButton("Cancel", onDismiss, Modifier.weight(1f), filled = false)
+                MonoButton("Apply", {
+                    val a = startDay
+                    val b = endDay
+                    if (a != null && b != null) {
+                        val endEx = if (b.isAfter(a)) b.plusDays(1) else a.plusDays(1)
+                        onApply(dayMillis(a), dayMillis(endEx))
+                    }
+                }, Modifier.weight(1f), enabled = valid)
+            }
+            Spacer(Modifier.height(16.dp))
         }
-    }, now.year, now.monthValue - 1, now.dayOfMonth).apply {
-        setOnDismissListener { if (cTo == 0L) { cFrom = 0L; picker = false } }
-        setTitle(if (cFrom == 0L || cTo != 0L) "Start date" else "End date")
-    }.show()
+    }
+}
+
+/**
+ * The restore list for "keep out of Insights". Hiding is view-only, so this sheet is the
+ * one place that proves nothing was deleted from the ledger.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HiddenInsightsSheet(
+    hidden: List<Txn>, names: Map<Long, String>, people: Map<Long, String>,
+    onRestore: (Txn) -> Unit, onOpen: (Txn) -> Unit, onDismiss: () -> Unit
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.bg,
+        dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)) }
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.72f)) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                SheetHeader("Hidden from Insights", "Still counted in your ledger, budgets and balances.", onDismiss)
+            }
+            Hairline()
+            if (hidden.isEmpty()) {
+                Text(
+                    "Nothing is hidden. Tap the eye beside any entry in a drill-down to keep it out of Insights.",
+                    color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp)
+                )
+            } else {
+                LazyColumn(
+                    Modifier.weight(1f),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)
+                ) {
+                    hidden.sortedByDescending { it.date }.groupBy { it.date }.entries.forEach { (date, list) ->
+                        item(key = "hid-$date") { DayHeaderRow(date, pad = 0.dp) }
+                        items(list, key = { "hx-${it.id}" }) { t ->
+                            PeriodLine(
+                                t, names, people,
+                                onOpen = { onOpen(t) },
+                                action = {
+                                    Box(
+                                        Modifier.size(32.dp).clip(CircleShape).clickable { onRestore(t) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Visibility, "Show in Insights",
+                                            tint = L.accent, modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -360,7 +543,7 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable { onHead(dayMillis(start), dayMillis(end.plusDays(1))) }) {
                 Cap("Weekly rhythm · tap for details", color = L.text)
-                Text(cashWeekLabel(start, end, today) + " · Mon–Sun", color = L.muted, fontSize = 12.sp)
+                Text(cashWeekLabel(start, end.plusDays(1), today) + " · Mon–Sun", color = L.muted, fontSize = 12.sp)
             }
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous week", tint = L.muted, modifier = Modifier.size(20.dp).tactile { onOffset(offset - 1) })
             Spacer(Modifier.width(10.dp))
@@ -419,7 +602,7 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
                 (0..5).map { ago ->
                     val start = thisMonday.minusWeeks(ago.toLong())
                     val end = start.plusDays(6)
-                    build(cashWeekLabel(start, end, now), dayMillis(start), dayMillis(end.plusDays(1)))
+                    build(cashWeekLabel(start, end.plusDays(1), now), dayMillis(start), dayMillis(end.plusDays(1)))
                 }
             }
             FLOW_MONTH -> (0..5).map { ago ->
@@ -501,6 +684,26 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
     val spent = filtered.filter(::isSpendTxn).sumOf { it.myAmount }
     val got = filtered.filter(::isIncomeTxn).sumOf { it.amount }
     val adj = filtered.filter(::isAdjustmentTxn).sumOf { if (it.type == "INCOME") it.amount else -it.amount }
+    val paren by vm.prefs.parenNegatives.collectAsState()
+    var hideTarget by remember { mutableStateOf<Txn?>(null) }
+    val line: @Composable (Txn) -> Unit = { t ->
+        PeriodLine(
+            t, names, people,
+            onOpen = { onDismiss(); if (!t.type.startsWith("PERSON")) vm.edit(t) },
+            action = {
+                // Deliberately faint: hiding is a rare, reversible choice, not a primary action.
+                Box(
+                    Modifier.size(32.dp).clip(CircleShape).clickable { hideTarget = t },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.VisibilityOff, "Keep out of Insights",
+                        tint = L.muted.copy(alpha = 0.34f), modifier = Modifier.size(15.dp)
+                    )
+                }
+            }
+        )
+    }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = L.bg, dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)) }) {
         LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp)) {
@@ -531,8 +734,39 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
             if (request.kind == DrillKind.DAILY_AVERAGE) item { DailyAverageDetail(base, request.from, request.to) }
             if (request.kind == DrillKind.WEEKLY_RHYTHM) item { WeeklyRhythmDetail(base) }
             if (filtered.isEmpty()) item { Text("Nothing matches these filters.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp)) }
-            items(filtered, key = { it.id }) { t -> PeriodLine(t, names, people) { onDismiss(); if (!t.type.startsWith("PERSON")) vm.edit(t) } }
+            else if (sort == "NEWEST" || sort == "OLDEST") {
+                // Day bands make a long drill-down feel like the ledger, not a wall of rows.
+                filtered.groupBy { it.date }.entries.forEach { (date, list) ->
+                    item(key = "day-$date") { DayHeaderRow(date, netOf(list), paren, pad = 0.dp) }
+                    items(list, key = { it.id }) { t -> line(t) }
+                }
+            } else {
+                items(filtered, key = { it.id }) { t -> line(t) }
+            }
         }
+    }
+
+    hideTarget?.let { t ->
+        AlertDialog(
+            onDismissRequest = { hideTarget = null },
+            containerColor = L.surface,
+            shape = RoundedCornerShape(16.dp),
+            title = { Text("Keep out of Insights?", color = L.text, fontSize = 18.sp) },
+            text = {
+                Text(
+                    "This only hides the entry from Insights. Your ledger, balances and budgets stay exactly the same, and you can restore it any time from the hidden list.",
+                    color = L.muted, fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton({ vm.prefs.setInsightHidden(t, true); hideTarget = null }) {
+                    Text("Hide", color = L.text)
+                }
+            },
+            dismissButton = {
+                TextButton({ hideTarget = null }) { Text("Cancel", color = L.muted) }
+            }
+        )
     }
 }
 
@@ -785,24 +1019,30 @@ private fun SummaryBox(label: String, value: String, color: Color, modifier: Mod
     Column(modifier.clip(RoundedCornerShape(12.dp)).background(L.surface).padding(horizontal = 12.dp, vertical = 10.dp)) { Cap(label); Spacer(Modifier.height(4.dp)); Num(value, size = 15.sp, color = color) }
 }
 
+private fun txnTitle(t: Txn, names: Map<Long, String>, people: Map<Long, String>): String = when (t.type) {
+    "TRANSFER" -> "${names[t.accountId] ?: "Account"} → ${t.toAccountId?.let { names[it] } ?: "Account"}"
+    "PERSON_OUT" -> "Lent to ${people[t.personId] ?: "someone"}"
+    "PERSON_IN" -> "Received from ${people[t.personId] ?: "someone"}"
+    "PERSON_ADJ" -> "${people[t.personId] ?: "Someone"} paid for you"
+    // Show the real transaction first: note, then merchant, and only fall back to the head.
+    else -> t.note.trim().ifBlank { t.merchant.trim() }.ifBlank { t.category }.ifBlank { "Entry" }
+}
+
+private fun txnSub(t: Txn, title: String, names: Map<Long, String>): String = buildList {
+    add(shortDate(t.date))
+    if (t.type != "TRANSFER" && t.category.isNotBlank() && t.category != title) add(t.category)
+    names[t.accountId]?.let { add(it) }
+    if (t.excludeFromBudget) add("Adjustment")
+}.joinToString(" · ")
+
 @Composable
-private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, String>, onOpen: () -> Unit) {
+private fun PeriodLine(
+    t: Txn, names: Map<Long, String>, people: Map<Long, String>, onOpen: () -> Unit,
+    action: (@Composable () -> Unit)? = null
+) {
     val amount = if (t.type == "INCOME") t.amount else -t.myAmount
-    val who = people[t.personId]
-    val title = when (t.type) {
-        "TRANSFER" -> "${names[t.accountId] ?: "Account"} → ${t.toAccountId?.let { names[it] } ?: "Account"}"
-        "PERSON_OUT" -> "Lent to ${who ?: "someone"}"
-        "PERSON_IN" -> "Received from ${who ?: "someone"}"
-        "PERSON_ADJ" -> "${who ?: "Someone"} paid for you"
-        // Show the real transaction first: note, then merchant, and only fall back to the head.
-        else -> t.note.trim().ifBlank { t.merchant.trim() }.ifBlank { t.category }.ifBlank { "Entry" }
-    }
-    val sub = buildList {
-        add(shortDate(t.date))
-        if (t.type != "TRANSFER" && t.category.isNotBlank() && t.category != title) add(t.category)
-        names[t.accountId]?.let { add(it) }
-        if (t.excludeFromBudget) add("Adjustment")
-    }.joinToString(" · ")
+    val title = txnTitle(t, names, people)
+    val sub = txnSub(t, title, names)
     // Minimal ledger-style tile: head icon on the left, description in the middle, amount on the right.
     Row(Modifier.fillMaxWidth().clickable(onClick = onOpen).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         HeadTile(t.category, 36.dp)
@@ -812,7 +1052,11 @@ private fun PeriodLine(t: Txn, names: Map<Long, String>, people: Map<Long, Strin
             Spacer(Modifier.height(2.dp))
             Text(sub, color = L.muted, fontSize = 11.sp, maxLines = 1)
         }
-        Spacer(Modifier.width(8.dp))
+        if (action != null) {
+            Spacer(Modifier.width(2.dp))
+            action()
+        }
+        Spacer(Modifier.width(6.dp))
         Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.muted })
     }
     Hairline()

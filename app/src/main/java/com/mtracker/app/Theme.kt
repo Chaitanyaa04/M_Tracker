@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -194,6 +195,29 @@ fun BrandMark(size: Dp = 22.dp, modifier: Modifier = Modifier) {
 fun Hairline(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.border))
 
+/**
+ * The one day band used above every transaction list in the app: a quiet full-width row with
+ * the date on the left (Today / Yesterday when relevant) and the day's net on the right.
+ */
+@Composable
+fun DayHeaderRow(
+    dateMs: Long, net: Double = 0.0, paren: Boolean = false,
+    pad: androidx.compose.ui.unit.Dp = 24.dp, modifier: Modifier = Modifier
+) {
+    Row(
+        modifier.fillMaxWidth().background(L.bg).padding(horizontal = pad, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            dayHeading(dateMs), color = L.muted, fontSize = 11.sp,
+            fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp
+        )
+        Spacer(Modifier.weight(1f))
+        if (net != 0.0) Num(balanceText(net, paren), size = 11.sp, color = balanceColor(net))
+    }
+    Hairline()
+}
+
 /** Springy press feedback, so every tap feels physical. */
 @Composable
 fun Modifier.tactile(onClick: () -> Unit): Modifier {
@@ -270,11 +294,18 @@ fun AppSheet(
 }
 
 @Composable
-fun SheetHeader(title: String, subtitle: String? = null, onDismiss: () -> Unit, onDelete: (() -> Unit)? = null) {
+fun SheetHeader(
+    title: String, subtitle: String? = null, onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = L.text, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
             if (subtitle != null) Cap(subtitle, color = L.muted)
+        }
+        if (trailing != null) {
+            trailing()
+            Spacer(Modifier.width(6.dp))
         }
         if (onDelete != null) IconButton(onClick = onDelete) {
             Icon(Icons.Rounded.Delete, contentDescription = "Delete", tint = L.red)
@@ -405,6 +436,34 @@ fun Field(
                 .focusRequester(target)
         )
         Hairline()
+    }
+}
+
+/**
+ * A search that costs nothing until it is wanted: one quiet magnifier, then a normal field
+ * with a close button. Lists stay the hero instead of a permanent search bar above them.
+ */
+@Composable
+fun CompactSearch(
+    query: String, onQuery: (String) -> Unit, placeholder: String,
+    expanded: Boolean, onExpanded: (Boolean) -> Unit,
+    modifier: Modifier = Modifier, autoFocus: Boolean = true
+) {
+    if (!expanded) {
+        Box(
+            modifier.size(34.dp).clip(CircleShape).clickable { onExpanded(true) },
+            contentAlignment = Alignment.Center
+        ) { Icon(Icons.Rounded.Search, contentDescription = "Search", tint = L.muted, modifier = Modifier.size(19.dp)) }
+    } else {
+        Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Field(placeholder, query, onQuery, autoFocus = autoFocus) }
+            Spacer(Modifier.width(8.dp))
+            Box(
+                Modifier.size(30.dp).clip(CircleShape).background(L.bg).border(1.dp, L.border, CircleShape)
+                    .clickable { onQuery(""); onExpanded(false) },
+                contentAlignment = Alignment.Center
+            ) { Icon(Icons.Rounded.Close, "Close search", tint = L.muted, modifier = Modifier.size(16.dp)) }
+        }
     }
 }
 

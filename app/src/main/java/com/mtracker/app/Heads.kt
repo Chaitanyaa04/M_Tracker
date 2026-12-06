@@ -309,6 +309,7 @@ fun QuickStrip(tiles: List<Txn>, onPick: (Txn) -> Unit, onManage: () -> Unit) {
 @Composable
 fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Unit, onDismiss: () -> Unit) {
     var q by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     val typed = q.trim()
     val canAdd = typed.isNotBlank() && names.none { it.equals(typed, true) }
     val shown = names.filter { typed.isBlank() || it.contains(typed, ignoreCase = true) }
@@ -318,8 +319,11 @@ fun MerchantsSheet(names: List<String>, selected: String, onPick: (String) -> Un
     ) {
         Column(Modifier.fillMaxWidth().imePadding()) {
             Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Cap("Merchants", color = L.text)
-                Field("Search past merchants", q, { q = it }, autoFocus = true)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Merchants", Modifier.weight(1f), color = L.text)
+                    if (!searchOpen) CompactSearch(q, { q = it }, "Search past merchants", false, { searchOpen = true })
+                }
+                if (searchOpen) CompactSearch(q, { q = it }, "Search past merchants", true, { searchOpen = it })
             }
             LazyColumn(Modifier.heightIn(max = 420.dp), contentPadding = PaddingValues(bottom = 8.dp)) {
                 listItems(shown, key = { it }) { n ->
@@ -414,6 +418,7 @@ fun HeadsSheet(
 ) {
     var kind by remember { mutableStateOf(initialKind) }
     var q by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(autoFocusSearch) }
     var creating by remember { mutableStateOf(false) }
     LaunchedEffect(initialKind) { kind = initialKind; q = "" }   // a new intent can replace the pending draft
     val list = heads.filter { it.kind == kind && it.name != "Adjustment" }
@@ -457,6 +462,7 @@ fun HeadsSheet(
                 if (onCreate != null) IconButton(onClick = { creating = true }) {
                     Icon(Icons.Rounded.Add, "New head", tint = L.text)
                 }
+                if (!searchOpen) CompactSearch(q, { q = it }, "Search heads", false, { searchOpen = true })
             }
             if (showKindSwitch) EntryTypeSwitch(
                 selected = kind,
@@ -488,7 +494,7 @@ fun HeadsSheet(
                     } else QuickStrip(quickForKind, onQuickAdd, onManageQuick)
                 }
             }
-            Field("Search heads", q, { q = it }, autoFocus = autoFocusSearch)
+            if (searchOpen) CompactSearch(q, { q = it }, "Search heads", true, { searchOpen = it }, autoFocus = autoFocusSearch)
         }
         LazyVerticalGrid(
             GridCells.Fixed(4), Modifier.fillMaxWidth().height(if (showQuick) 344.dp else 420.dp),   // fixed so type switches never resize the tray
@@ -536,6 +542,7 @@ fun QuickPickSheet(
     onDismiss: () -> Unit
 ) {
     var q by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     val picked = remember {
         val known = choices.mapTo(HashSet()) { it.id }
         mutableStateListOf<Long>().apply { addAll(selected.filter { it in known }.distinct().take(QUICK_TILE_LIMIT)) }
@@ -546,6 +553,10 @@ fun QuickPickSheet(
         search.isBlank() || quickTitle(t).contains(search, ignoreCase = true) ||
             t.merchant.contains(search, ignoreCase = true) || t.category.contains(search, ignoreCase = true) ||
             fmtAmt(t.amount).contains(search, ignoreCase = true)
+    }
+    // One typed slot keeps the header trailing area unambiguous for the compiler.
+    val searchButton: @Composable () -> Unit = {
+        CompactSearch(q, { q = it }, "Search past entries", false, { searchOpen = true })
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -558,8 +569,11 @@ fun QuickPickSheet(
                 Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SheetHeader("Quick add", "Tap-worthy entries, kept one gesture away", onDismiss)
-                Field("Search past entries", q, { q = it })
+                SheetHeader(
+                    "Quick add", "Tap-worthy entries, kept one gesture away", onDismiss,
+                    trailing = if (searchOpen) null else searchButton
+                )
+                if (searchOpen) CompactSearch(q, { q = it }, "Search past entries", true, { searchOpen = it })
                 SwitchInfoRow(
                     "Save immediately",
                     "On: a tap records today's copy. Off: the form opens first so you can check it.",

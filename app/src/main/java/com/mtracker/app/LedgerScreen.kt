@@ -118,18 +118,17 @@ fun LedgerScreen(
         .associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
     val now = LocalDate.now()
     val daysInMonth = now.lengthOfMonth()
-    val daysLeft = daysInMonth - now.dayOfMonth + 1
     val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= monthStart() }
-    // Opted-out heads do not contribute a daily cap, so their spend must not reduce it either.
-    val spentToday = counted.filter { it.date == todayStart && !monthlyOnly.contains(it.category) }.sumOf { it.myAmount }
+    val todayByHead = counted.filter { it.date == todayStart }
+        .groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
+    val monthByHead = counted.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
     val beforeByHead = counted.filter { it.date < todayStart }
         .groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
-    val capHeads = (monthlyCaps.keys + dailyCaps.keys).distinct().filterNot(monthlyOnly::contains)
-    fun safeFor(key: String): Double? = dailyCaps[key] ?: monthlyCaps[key]?.let { cap ->
-        if (adjusted) BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
-        else BudgetMath.even(cap, daysInMonth)
-    }
-    val safeToday = capHeads.mapNotNull { safeFor(it) }.sum().takeIf { capHeads.isNotEmpty() }
+    val limit = todayLimit(
+        monthlyCaps = monthlyCaps, monthlyOnly = monthlyOnly, dailyCaps = dailyCaps,
+        beforeByHead = beforeByHead, todayByHead = todayByHead, monthByHead = monthByHead,
+        daysInMonth = daysInMonth, dayOfMonth = now.dayOfMonth, adjusted = adjusted
+    )
 
     LazyColumn(modifier.fillMaxSize()) {
         item {
@@ -185,11 +184,10 @@ fun LedgerScreen(
                 val heroOut = heroList.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
                 val heroInc = heroList.filter { it.type == "INCOME" }.sumOf { it.amount }
                 NetHero("Balance", heroInc - heroOut, heroOut, heroInc, paren)
-                if (period == "TODAY" && safeToday != null && !searching) {
+                if (period == "TODAY" && limit.hasCap && !searching) {
                     Spacer(Modifier.height(10.dp))
-                    if (showDaily) SafeStrip(safeToday - spentToday, safeToday, spentToday, daysLeft, adjusted) {
-                        vm.prefs.setAdjustedDaily(it)
-                    } else Text(
+                    if (showDaily) SafeStrip(limit, adjusted) { vm.prefs.setAdjustedDaily(it) }
+                    else Text(
                         "Daily card hidden. Turn it on in Settings → Appearance.",
                         color = L.muted, fontSize = 12.sp
                     )
@@ -236,17 +234,7 @@ fun LedgerScreen(
                 )
             }
             groups.forEach { (date, list) ->
-                item(key = "h$date") {
-                    val net = netByDate[date] ?: 0.0
-                    Row(Modifier.fillMaxWidth().padding(24.dp, 16.dp, 24.dp, 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(shortDate(date), color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                            val aside = dayLabel(date).takeIf { it != shortDate(date) }
-                            if (aside != null) Text(aside, color = L.muted, fontSize = 11.sp, maxLines = 1)
-                        }
-                        Num(balanceText(net, paren), size = 12.sp, color = balanceColor(net))
-                    }
-                }
+                item(key = "h$date") { DayHeaderRow(date, netByDate[date] ?: 0.0, paren) }
                 item(key = "g$date") {
                     DayEntriesPanel(list, names, people, tripNames,
                         onOpen = { vm.edit(it) }, onDelete = onDelete)
@@ -428,35 +416,56 @@ fun NetHero(label: String, net: Double, out: Double, inc: Double, parens: Boolea
 }
 
 @Composable
-fun SafeStrip(
-    remaining: Double, safe: Double, spentToday: Double, daysLeft: Int,
-    adjusted: Boolean, onModeChange: (Boolean) -> Unit
-) {
-    val over = remaining < 0
-    val frac = if (safe > 0) min(1.0, spentToday / safe).toFloat() else if (spentToday > 0) 1f else 0f
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(L.surface)
-        .border(1.dp, L.border, RoundedCornerShape(14.dp)).padding(14.dp)) {
+fun SafeStrip(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {
+    val over = limit.left < 0
+    val monthCap = limit.monthCap
+    val pace = when {
+        monthCap <= 0.0 -> "Add a monthly cap to see how the month is pacing."
+        limit.projected <= monthCap -> "On pace for ${inr(limit.projected)} · ${inr(monthCap - limit.projected)} under the monthly cap"
+        else -> "${inr(limit.projected - monthCap)} over the monthly pace at this rate"
+    }
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(L.surface)
+            .border(1.dp, if (over) L.red.copy(alpha = 0.5f) else L.border, RoundedCornerShape(16.dp))
+            .padding(16.dp)
+    ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                CapInfo(
-                    "Safe today",
-                    if (adjusted) "Spreads unspent budget over the days left."
-                    else "Same cap every day this month.",
-                    color = L.text
+                Cap("Safe today", color = L.text)
+                // Essential rule stays in view; the long explanation does not need an info dot.
+                Text(
+                    if (adjusted) "Unspent caps move to the days left." else "A fixed share of each monthly cap.",
+                    color = L.muted, fontSize = 12.sp
                 )
             }
             Spacer(Modifier.width(8.dp))
             DailyModeToggle(adjusted, onModeChange)
         }
-        Spacer(Modifier.height(10.dp))
-        Num(inr(remaining), size = 20.sp, weight = FontWeight.Light, color = if (over) L.red else L.green)
-        Spacer(Modifier.height(10.dp))
-        Box(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)).background(L.border)) {
-            Box(Modifier.fillMaxWidth(frac.coerceIn(0f, 1f)).fillMaxHeight().clip(RoundedCornerShape(5.dp))
-                .background(if (over) L.red else L.accent))
+        Spacer(Modifier.height(12.dp))
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                inr(limit.left), color = if (over) L.red else L.green,
+                fontSize = 26.sp, fontWeight = FontWeight.Light
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (over) "over today" else "left today",
+                color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp)
+            )
+            Spacer(Modifier.weight(1f))
+            Text("${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left", color = L.muted, fontSize = 12.sp,
+                modifier = Modifier.padding(bottom = 3.dp))
         }
-        Spacer(Modifier.height(6.dp))
-        Num("${inr(spentToday)} of ${inr(safe)} · $daysLeft days left", size = 12.sp, color = L.muted)
+        Spacer(Modifier.height(10.dp))
+        ThinProgress(limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 6.dp,
+            fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.55f))
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "${inr(limit.spentToday)} of ${inr(limit.allowance)} used",
+            color = L.muted, fontSize = 12.sp
+        )
+        Spacer(Modifier.height(3.dp))
+        Text(pace, color = if (monthCap > 0.0 && limit.projected > monthCap) L.red else L.muted, fontSize = 11.sp)
     }
 }
 

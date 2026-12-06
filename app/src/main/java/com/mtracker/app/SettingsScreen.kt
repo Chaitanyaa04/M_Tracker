@@ -3,12 +3,14 @@ package com.mtracker.app
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -42,7 +44,11 @@ import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.draw.clip
@@ -69,6 +75,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -81,6 +88,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import org.json.JSONObject
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.qrcode.QRCodeWriter
 import kotlin.math.roundToInt
 
 private const val ARTHAK_SHARE_URL = "https://chaitanyaa04.github.io/M_Tracker/Arthak-latest.apk"
@@ -120,6 +129,7 @@ fun SettingsScreen(
             "recycle" -> RecycleBinPage(vm, onMsg, onConfirm, back)
             "history" -> ChangeHistoryPage(vm, back)
             "updates" -> UpdatesPage(vm, onMsg, onConfirm, back)
+            "share" -> SharePage(back, onMsg)
             "help" -> HelpPage(back)
             else -> AboutPage(back)
         }
@@ -142,7 +152,7 @@ private fun SubPage(title: String, onBack: () -> Unit, content: LazyListScope.()
 }
 
 @Composable
-private fun NavRow(title: String, sub: String, icon: ImageVector, last: Boolean, onClick: () -> Unit) {
+private fun NavRow(title: String, sub: String? = null, icon: ImageVector, last: Boolean, onClick: () -> Unit) {
     Column(Modifier.clickable(onClick = onClick)) {
         Row(Modifier.fillMaxWidth().padding(16.dp, 13.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).clip(RoundedCornerShape(12.dp)).background(L.text.copy(alpha = 0.08f)), contentAlignment = Alignment.Center) {
@@ -151,7 +161,8 @@ private fun NavRow(title: String, sub: String, icon: ImageVector, last: Boolean,
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(title, color = L.text, fontSize = 15.sp)
-                Text(sub, color = L.muted, fontSize = 12.sp)
+                // The icon already names the area; a second line is only kept when it adds facts.
+                if (!sub.isNullOrBlank()) Text(sub, color = L.muted, fontSize = 12.sp)
             }
             Text("›", color = L.muted, fontSize = 22.sp)
         }
@@ -179,8 +190,8 @@ private fun SettingsHome(go: (String) -> Unit) {
         item { Cap("Look & safety", Modifier.padding(24.dp, 12.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Appearance", "Theme, balances & formatting", Icons.Rounded.Palette, false) { go("appearance") }
-                NavRow("Security & privacy", "App lock, screenshots & privacy", Icons.Rounded.Lock, true) { go("security") }
+                NavRow("Appearance", "Theme & formatting", Icons.Rounded.Palette, false) { go("appearance") }
+                NavRow("Security & privacy", "App lock & privacy", Icons.Rounded.Lock, true) { go("security") }
             }
         }
         item { Cap("Insights", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
@@ -192,18 +203,18 @@ private fun SettingsHome(go: (String) -> Unit) {
         item { Cap("Entry & reminders", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Payment reminders", "Payment apps, prompts & quiet periods", Icons.Rounded.Notifications, false) { go("reminders") }
-                NavRow("Daily check-in", "Evening nudge", Icons.Rounded.Today, false) { go("habits") }
-                NavRow("Expense & income heads", "Names, icons, order, hidden", Icons.Rounded.Label, false) { go("categories") }
-                NavRow("Entry form layout", "Drag fields · show, more or hide", Icons.Rounded.FormatListBulleted, false) { go("entryform") }
-                NavRow("Repeating transactions", "Rent, subscriptions, SIPs", Icons.Rounded.Repeat, true) { go("recurring") }
+                NavRow("Payment reminders", "Prompts & quiet periods", Icons.Rounded.Notifications, false) { go("reminders") }
+                NavRow("Daily check-in", null, Icons.Rounded.Today, false) { go("habits") }
+                NavRow("Expense & income heads", "Names, icons & order", Icons.Rounded.Label, false) { go("categories") }
+                NavRow("Entry form layout", "Drag, show or hide fields", Icons.Rounded.FormatListBulleted, false) { go("entryform") }
+                NavRow("Repeating transactions", "Rent, bills, SIPs", Icons.Rounded.Repeat, true) { go("recurring") }
             }
         }
         item { Cap("Your data", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Backup & restore", "Encrypted backup, passphrase & CSV", Icons.Rounded.Backup, false) { go("data") }
-                NavRow("Recycle bin", "Recover deleted transactions", Icons.Rounded.Delete, false) { go("recycle") }
+                NavRow("Backup & restore", "Backup, restore & CSV", Icons.Rounded.Backup, false) { go("data") }
+                NavRow("Recycle bin", "Recover deleted entries", Icons.Rounded.Delete, false) { go("recycle") }
                 NavRow("Change history", "Edits, deletes & restores", Icons.Rounded.History, true) { go("history") }
             }
         }
@@ -211,7 +222,7 @@ private fun SettingsHome(go: (String) -> Unit) {
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
                 NavRow("App updates", if (hasUpdate) "$latest is available" else "Version ${BuildConfig.VERSION_NAME}", Icons.Rounded.SystemUpdate, false) { go("updates") }
-                NavRow("Share Arthak", "One link downloads latest APK", Icons.Rounded.Share, false) { shareArthak(ctx) }
+                NavRow("Share Arthak", null, Icons.Rounded.Share, false) { go("share") }
                 NavRow("Install & permissions", "Play Protect, usage access", Icons.Rounded.Help, false) { go("help") }
                 NavRow("About Arthak", "Version & build info", Icons.Rounded.Info, true) { go("about") }
             }
@@ -1321,4 +1332,73 @@ private fun UpdatesPage(
             }
         }
     }
+}
+
+@Composable
+private fun SharePage(onBack: () -> Unit, onMsg: (String) -> Unit) {
+    val ctx = LocalContext.current
+    // Generated on the device from the fixed link: no network call, no third-party service.
+    val qr = remember { runCatching { qrBitmap(ARTHAK_SHARE_URL, 720) }.getOrNull() }
+    SubPage("Share Arthak", onBack) {
+        item {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("Scan to download", color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Light)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Point a phone camera here. It opens the official latest-APK page.",
+                    color = L.muted, fontSize = 12.sp, textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(18.dp))
+                val shape = RoundedCornerShape(20.dp)
+                Box(
+                    Modifier.size(236.dp).clip(shape).background(Color.White)
+                        .border(1.dp, L.border, shape).padding(12.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (qr != null) {
+                        Image(
+                            qr, "QR code for the Arthak download link",
+                            Modifier.fillMaxSize(), contentScale = ContentScale.Fit
+                        )
+                    } else {
+                        Text("QR could not be drawn on this device.", color = Color.Black, fontSize = 12.sp)
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MonoButton("Share link", { shareArthak(ctx) }, Modifier.weight(1f))
+                    MonoButton("Copy link", {
+                        val clip = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        clip.setPrimaryClip(android.content.ClipData.newPlainText("Arthak link", ARTHAK_SHARE_URL))
+                        onMsg("Link copied")
+                    }, Modifier.weight(1f), filled = false)
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(ARTHAK_SHARE_URL, color = L.muted, fontSize = 11.sp, textAlign = TextAlign.Center)
+            }
+            Hairline()
+        }
+        item {
+            Column(Modifier.padding(24.dp)) {
+                CapInfo(
+                    "Official build only",
+                    "The APK always comes from this project's GitHub page and must match the package name and signing key. Arthak still needs no account or cloud after install.",
+                    color = L.text
+                )
+            }
+        }
+    }
+}
+
+/** Black-and-white QR bitmap built locally with ZXing, kept small enough to cache in composition. */
+private fun qrBitmap(content: String, size: Int): ImageBitmap {
+    val matrix = QRCodeWriter().encode(content, BarcodeFormat.QR_CODE, size, size)
+    val pixels = IntArray(size * size)
+    for (y in 0 until size) {
+        val row = y * size
+        for (x in 0 until size) {
+            pixels[row + x] = if (matrix[x, y]) Color.Black.toArgb() else Color.White.toArgb()
+        }
+    }
+    return Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
 }

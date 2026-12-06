@@ -6,14 +6,20 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,7 +39,13 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val heads by vm.visibleCategories.collectAsState()
     val usage by vm.usage.collectAsState()
     val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
+    val accs by vm.accounts.collectAsState()
+    val peopleNames by vm.peopleNames.collectAsState()
+    val trips by vm.trips.collectAsState()
+    val names = remember(accs) { accs.associate { it.id to it.name } }
+    val tripNames = remember(trips) { trips.associate { it.id to it.name } }
     var edit by remember { mutableStateOf<String?>(null) }
+    var drillHead by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     val start = monthStart()
     val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget && it.date >= start }
@@ -56,7 +68,7 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                 detail = overallDetail
             )
         }
-        rows.forEach { c -> item(key = c) { BudgetRow(c, byCat[c] ?: 0.0, caps[c]) { edit = c } } }
+        rows.forEach { c -> item(key = c) { BudgetRow(c, byCat[c] ?: 0.0, caps[c]) { drillHead = c } } }
         item { Box(Modifier.padding(24.dp)) { MonoButton("+ Cap for another head", { picking = true }, filled = false) } }
         item { Spacer(Modifier.height(110.dp)) }
     }
@@ -92,6 +104,19 @@ fun MonthPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                 }, Modifier.weight(1f))
             }
         }
+    }
+
+    drillHead?.let { h ->
+        HeadTransactionsSheet(
+            head = h,
+            periodLabel = "This month",
+            txns = txns.filter { it.category == h && it.date >= start },
+            names = names, people = peopleNames, tripNames = tripNames,
+            capLabel = "Monthly cap",
+            onOpen = { drillHead = null; vm.edit(it) },
+            onEditCap = { drillHead = null; edit = h },
+            onDismiss = { drillHead = null }
+        )
     }
 }
 
@@ -242,7 +267,13 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val usage by vm.usage.collectAsState()
     val adjusted by vm.prefs.adjustedDaily.collectAsState()
     val monthlyOnly by vm.prefs.monthlyOnlyHeads.collectAsState()
+    val accs by vm.accounts.collectAsState()
+    val peopleNames by vm.peopleNames.collectAsState()
+    val trips by vm.trips.collectAsState()
+    val names = remember(accs) { accs.associate { it.id to it.name } }
+    val tripNames = remember(trips) { trips.associate { it.id to it.name } }
     var edit by remember { mutableStateOf<String?>(null) }
+    var drillHead by remember { mutableStateOf<String?>(null) }
     var picking by remember { mutableStateOf(false) }
     val t0 = today()
     val counted = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget }
@@ -253,7 +284,6 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val byHeadMonth = inMonth.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
     val beforeByHead = beforeToday.groupBy { it.category }.mapValues { e -> e.value.sumOf { it.myAmount } }
     // Monthly-only heads are shown separately below; they must not count toward the daily limit above.
-    val total = todays.filterNot { monthlyOnly.contains(it.category) }.sumOf { it.myAmount }
     val caps = budgets.filter { it.name.startsWith(DAY_PREFIX) }
         .associate { it.name.removePrefix(DAY_PREFIX) to it.amount }
         .filterKeys { it != OVERALL }
@@ -271,25 +301,16 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         caps[key] ?: trackedMonthlyCaps[key]?.let { BudgetMath.adjusted(it, beforeByHead[key] ?: 0.0, daysLeft) }
     fun capFor(key: String): Double? =
         if (monthlyOnly.contains(key)) null else if (adjusted) adjustedFor(key) else evenFor(key)
-    val capHeads = (caps.keys + trackedMonthlyCaps.keys).filterNot(monthlyOnly::contains).distinct()
-    val limit = capHeads.mapNotNull { capFor(it) }.sum().takeIf { capHeads.isNotEmpty() }?.coerceAtLeast(0.0)
-    val limitDetail = if (capHeads.isEmpty()) "Add a cap for a head"
-    else "Built from ${capHeads.size} head cap${if (capHeads.size == 1) "" else "s"}"
+    val limit = todayLimit(
+        monthlyCaps = monthlyCaps, monthlyOnly = monthlyOnly, dailyCaps = caps,
+        beforeByHead = beforeByHead, todayByHead = byHead, monthByHead = byHeadMonth,
+        daysInMonth = daysInMonth, dayOfMonth = now.dayOfMonth, adjusted = adjusted
+    )
     fun headDetail(key: String): String? {
         val cap = monthlyCaps[key] ?: return null
         val left = maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0))
         val even = BudgetMath.even(cap, daysInMonth)
         val adjustedNow = BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
-        return if (adjusted) "Adjusted ${inr(adjustedNow)} · ${inr(left)} remaining"
-        else "Even ${inr(even)} · ${inr(left)} remaining"
-    }
-    fun overallDetail(): String? {
-        if (trackedMonthlyCaps.isEmpty()) return null
-        val left = trackedMonthlyCaps.entries.sumOf { (key, cap) -> maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0)) }
-        val even = trackedMonthlyCaps.values.sumOf { BudgetMath.even(it, daysInMonth) }
-        val adjustedNow = trackedMonthlyCaps.entries.sumOf { (key, cap) ->
-            BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
-        }
         return if (adjusted) "Adjusted ${inr(adjustedNow)} · ${inr(left)} remaining"
         else "Even ${inr(even)} · ${inr(left)} remaining"
     }
@@ -301,22 +322,13 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
 
     LazyColumn(modifier.fillMaxSize()) {
         stickyHeader(key = "summary") {
-            BudgetHero(
-                spent = total,
-                title = "Daily limit",
-                cap = limit,
-                detail = limitDetail,
-                monthDetail = overallDetail(),
-                toggleLabel = if (adjusted) "Using adjusted caps after overspend." else "Using an even share of each cap.",
-                adjusted = adjusted,
-                onToggle = { vm.prefs.setAdjustedDaily(it) }
-            )
+            DailyLimitCard(limit, adjusted) { vm.prefs.setAdjustedDaily(it) }
         }
         rows.forEach { h ->
             item(key = "d$h") {
                 BudgetRow(
                     h, byHead[h] ?: 0.0, capFor(h), noteExtra = headDetail(h)
-                ) { edit = h }
+                ) { drillHead = h }
             }
         }
         if (monthlyRows.isNotEmpty()) {
@@ -328,7 +340,7 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
             }
             monthlyRows.forEach { h ->
                 item(key = "m$h") {
-                    BudgetRow(h, byHeadMonth[h] ?: 0.0, monthlyCaps[h]) { edit = h }
+                    BudgetRow(h, byHeadMonth[h] ?: 0.0, monthlyCaps[h]) { drillHead = h }
                 }
             }
         }
@@ -364,6 +376,156 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
                     vm.setBudget(DAY_PREFIX + key, if (trackDaily) v.toDoubleOrNull() ?: 0.0 else 0.0)
                     edit = null
                 }, Modifier.weight(1f))
+            }
+        }
+    }
+
+    drillHead?.let { h ->
+        val monthly = monthlyOnly.contains(h)
+        HeadTransactionsSheet(
+            head = h,
+            periodLabel = if (monthly) "This month" else "Today",
+            txns = txns.filter { it.category == h && (if (monthly) it.date >= monthStart() else it.date == t0) },
+            names = names, people = peopleNames, tripNames = tripNames,
+            capLabel = if (monthly) "Monthly cap" else "Daily cap",
+            onOpen = { drillHead = null; vm.edit(it) },
+            onEditCap = { drillHead = null; edit = h },
+            onDismiss = { drillHead = null }
+        )
+    }
+}
+
+/**
+ * The daily allowance, one calm card: what is left, how much of today's share is used,
+ * how that pace lands against the monthly caps, and an Even / Adjusted switch.
+ */
+@Composable
+fun DailyLimitCard(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {
+    val over = limit.left < 0
+    val pace = when {
+        limit.monthCap <= 0.0 -> "Daily caps still count, even without a monthly cap."
+        limit.projected <= limit.monthCap ->
+            "On pace for ${inr(limit.projected)} · ${inr(limit.monthCap - limit.projected)} under the monthly cap"
+        else -> "${inr(limit.projected - limit.monthCap)} over the monthly pace at this rate"
+    }
+    Column(Modifier.fillMaxWidth().background(L.bg).padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Cap("Daily limit", color = L.text)
+                // The rule stays visible: the number should never feel unexplained.
+                Text(
+                    if (adjusted) "Unspent caps move to the days left." else "A fixed share of each monthly cap.",
+                    color = L.muted, fontSize = 12.sp
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            DailyModeToggle(adjusted, onModeChange)
+        }
+        Spacer(Modifier.height(12.dp))
+        val shape = RoundedCornerShape(18.dp)
+        Column(
+            Modifier.fillMaxWidth().clip(shape).background(L.surface)
+                .border(1.dp, if (over) L.red.copy(alpha = 0.5f) else L.border, shape).padding(18.dp)
+        ) {
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    inr(limit.left), color = if (over) L.red else L.green,
+                    fontSize = 34.sp, fontWeight = FontWeight.Light
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (over) "over today" else "left today", color = L.muted, fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left", color = L.muted,
+                    fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp)
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            ThinProgress(
+                limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 7.dp,
+                fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.5f)
+            )
+            Spacer(Modifier.height(9.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${inr(limit.spentToday)} of ${inr(limit.allowance)} used",
+                    color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
+                )
+                if (limit.monthCap > 0.0) {
+                    Text("${inr(limit.monthSpent)} of ${inr(limit.monthCap)} this month", color = L.muted, fontSize = 11.sp)
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(pace, color = if (limit.monthCap > 0.0 && limit.projected > limit.monthCap) L.red else L.muted, fontSize = 11.sp)
+        }
+        Spacer(Modifier.height(10.dp))
+        Hairline()
+    }
+}
+
+/**
+ * Tapping a budget head lands here: that head's own entries, with day bands, and a pencil
+ * for its cap. Nothing about the row is hidden behind a long-press.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HeadTransactionsSheet(
+    head: String, periodLabel: String, txns: List<Txn>,
+    names: Map<Long, String>, people: Map<Long, String>, tripNames: Map<Long, String>,
+    capLabel: String, onOpen: (Txn) -> Unit, onEditCap: () -> Unit, onDismiss: () -> Unit
+) {
+    val spent = txns.filter { it.type == "EXPENSE" && !it.excludeFromBudget }.sumOf { it.myAmount }
+    val sorted = txns.sortedByDescending { it.date }
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = L.bg,
+        dragHandle = { Box(Modifier.padding(top = 12.dp, bottom = 8.dp).width(36.dp).height(4.dp).clip(RoundedCornerShape(2.dp)).background(L.border)) }
+    ) {
+        LazyColumn(contentPadding = PaddingValues(bottom = 28.dp)) {
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    HeadTile(head, 42.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(head, color = L.text, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "$periodLabel · ${txns.size} ${if (txns.size == 1) "entry" else "entries"}",
+                            color = L.muted, fontSize = 12.sp
+                        )
+                    }
+                    Box(
+                        Modifier.size(36.dp).clip(CircleShape).background(L.bg)
+                            .border(1.dp, L.border, CircleShape).clickable(onClick = onEditCap),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Rounded.Edit, capLabel, tint = L.text, modifier = Modifier.size(17.dp)) }
+                }
+                Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Spent", Modifier.weight(1f), color = L.muted)
+                    Num(inr(spent), size = 18.sp, color = L.text)
+                }
+                Spacer(Modifier.height(8.dp))
+                Hairline()
+            }
+            if (sorted.isEmpty()) {
+                item {
+                    Text(
+                        "No entries in this head for $periodLabel.",
+                        color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 16.dp)
+                    )
+                }
+            } else {
+                sorted.groupBy { it.date }.entries.forEach { (date, list) ->
+                    val net = list.filter { it.type == "INCOME" }.sumOf { it.amount } -
+                        list.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
+                    item(key = "bh-$date") { DayHeaderRow(date, net, pad = 18.dp) }
+                    items(list, key = { "bt-${it.id}" }) { t ->
+                        TxnRow(t, names, people, tripNames, onClick = { onOpen(t) }, onDelete = {}, canDelete = false)
+                    }
+                }
             }
         }
     }

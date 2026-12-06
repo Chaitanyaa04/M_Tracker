@@ -365,6 +365,7 @@ private fun TagPickerSheet(
     tags: List<String>, current: String, onPick: (String) -> Unit, onDismiss: () -> Unit
 ) {
     var q by remember { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(false) }
     var custom by remember { mutableStateOf("") }
     val shown = tags.filter { it.contains(q.trim(), true) }.take(40)
     ModalBottomSheet(
@@ -373,9 +374,14 @@ private fun TagPickerSheet(
         containerColor = L.surface, shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
         Column(Modifier.padding(horizontal = 24.dp, vertical = 8.dp)) {
-            Cap("Tag", color = L.text)
-            Spacer(Modifier.height(8.dp))
-            Field("Search tags", q, { q = it }, autoFocus = true)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Cap("Tag", Modifier.weight(1f), color = L.text)
+                if (!searchOpen) CompactSearch(q, { q = it }, "Search tags", false, { searchOpen = true })
+            }
+            if (searchOpen) {
+                Spacer(Modifier.height(8.dp))
+                CompactSearch(q, { q = it }, "Search tags", true, { searchOpen = it })
+            }
             if (shown.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -543,7 +549,23 @@ fun AddEditTransactionSheet(
     var groupFilter by remember { mutableLongStateOf(0L) }   // just narrows the people row; never saved as a head
     var catTouched by rememberSaveable(d.id) { mutableStateOf(!isNew || d.category.isNotBlank()) }   // a head picked first stays picked
     var accTouched by rememberSaveable(d.id) { mutableStateOf(!isNew || d.pendingId != 0L) }
+    var confirmExit by remember { mutableStateOf(false) }
     val zone = ZoneId.systemDefault()
+
+    // A close or a downward drag never silently throws work away: the sheet asks first.
+    val initialPicked = remember(d.id) { initialShares.keys.filter { it != 0L }.toSet() }
+    val dirty = if (isNew) {
+        amount.isNotBlank() || merchant.isNotBlank() || note.isNotBlank() || category.isNotBlank() ||
+            tag.isNotBlank() || routeFrom.isNotBlank() || routeTo.isNotBlank() || itemized ||
+            peopleSel.isNotEmpty() || date != d.date ||
+            adjs.any { it.label.isNotBlank() || it.amount.isNotBlank() }
+    } else {
+        type != d.type || amount != d.amount || merchant != d.merchant || note != d.note ||
+            date != d.date || category != d.category || accId != d.accountId || toId != d.toAccountId ||
+            tag != d.tag || exclude != d.exclude || repeat != d.repeat || routeFrom != d.routeFrom ||
+            routeTo != d.routeTo || peopleSel != initialPicked ||
+            shares != initialShares.filterKeys { it != 0L }.mapValues { fmtAmt(it.value) }
+    }
 
     // Keep an already-selected archived account visible while editing an old transaction,
     // so saving a note never silently moves money to a different account.
@@ -877,14 +899,20 @@ fun AddEditTransactionSheet(
         }
     }
 
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { target ->
+            // A downward drag on a form with work in it gets a clear answer instead of
+            // silently snapping back or discarding the draft.
+            if (target == SheetValue.Hidden && dirty) {
+                confirmExit = true
+                false
+            } else true
+        }
+    )
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        // A downward drag on the scrolled form must not throw the draft away. The state
-        // refuses Hidden, so the sheet snaps back and only the X / scrim / back can close it.
-        sheetState = rememberModalBottomSheetState(
-            skipPartiallyExpanded = true,
-            confirmValueChange = { it != SheetValue.Hidden }
-        ),
+        onDismissRequest = { if (dirty) confirmExit = true else onDismiss() },
+        sheetState = sheetState,
         containerColor = L.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 4.dp).width(36.dp).height(4.dp).clip(CircleShape).background(L.border)) }
@@ -908,6 +936,12 @@ fun AddEditTransactionSheet(
                     d.original?.let(onDelete)
                     onDismiss()
                 }) { Icon(Icons.Rounded.Delete, contentDescription = "Delete transaction", tint = L.red) }
+                Box(
+                    Modifier.padding(start = 2.dp).size(34.dp).clip(CircleShape)
+                        .background(L.bg).border(1.dp, L.border, CircleShape)
+                        .clickable { if (dirty) confirmExit = true else onDismiss() },
+                    contentAlignment = Alignment.Center
+                ) { Icon(Icons.Rounded.Close, "Close", tint = L.muted, modifier = Modifier.size(17.dp)) }
             }
             // ---- what kind of entry: compact icons, heads follow the choice
             EntryTypeSwitch(
@@ -940,41 +974,51 @@ fun AddEditTransactionSheet(
 
             if (moreFields.isNotEmpty()) {
                 val panel = RoundedCornerShape(18.dp)
+                val moreSummary = moreSections.flatMap { it.second }.mapNotNull { key ->
+                    when (key) {
+                        EntryForm.FOR -> "People"
+                        EntryForm.TAG -> "Tag"
+                        EntryForm.DATE -> "Date"
+                        EntryForm.EXCLUDE -> "Budget"
+                        EntryForm.REPEAT -> "Repeat"
+                        else -> null
+                    }
+                }.distinct().joinToString(" · ")
                 Column(
                     Modifier.fillMaxWidth().clip(panel).background(L.surface)
-                        .border(1.dp, if (showMore) L.accent.copy(alpha = 0.45f) else L.border, panel)
+                        .border(1.dp, L.border, panel)
                 ) {
                     Row(
-                        Modifier.fillMaxWidth()
-                            .background(if (showMore) L.raised else L.bg)
-                            .clickable { showMore = !showMore }.padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.fillMaxWidth().background(L.bg)
+                            .clickable { showMore = !showMore }
+                            .padding(horizontal = 14.dp, vertical = 11.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("More details", color = L.text, fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium)
+                            Cap(moreSummary, color = L.muted)
+                        }
+                        // One quiet arrow does the whole job: open, close, no competing label.
                         Icon(
                             if (showMore) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                            null, tint = if (showMore) L.accent else L.text, modifier = Modifier.size(18.dp)
+                            contentDescription = if (showMore) "Hide more details" else "Show more details",
+                            tint = L.muted, modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("More details", color = L.text, fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium)
-                            Cap(
-                                if (showMore) "${moreFields.size} extra field${if (moreFields.size == 1) "" else "s"}"
-                                else "${moreFields.size} field${if (moreFields.size == 1) "" else "s"} tucked away",
-                                color = L.muted
-                            )
-                        }
-                        Cap(if (showMore) "Less" else "Open", color = L.accent)
                     }
                     if (showMore) {
-                        Hairline()
-                        Column(
-                            Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
+                        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                             moreSections.forEachIndexed { index, (label, keys) ->
-                                if (index > 0) Hairline()
-                                Cap(label, color = L.accent)
-                                keys.forEach { key -> renderers[key]?.invoke() }
+                                if (index > 0) {
+                                    Spacer(Modifier.height(14.dp))
+                                    Hairline()
+                                    Spacer(Modifier.height(14.dp))
+                                }
+                                Cap(label, color = L.muted)
+                                Spacer(Modifier.height(6.dp))
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    keys.forEach { key -> renderers[key]?.invoke() }
+                                }
                             }
                         }
                     }
@@ -1029,6 +1073,24 @@ fun AddEditTransactionSheet(
             }, Modifier.fillMaxWidth())
         }
     }
+
+    if (confirmExit) AlertDialog(
+        onDismissRequest = { confirmExit = false },
+        containerColor = L.surface,
+        title = { Text("Leave without saving?", color = L.text, fontSize = 18.sp) },
+        text = {
+            Text(
+                "Your draft is still here. Keep editing, or discard it and go back.",
+                color = L.muted, fontSize = 14.sp
+            )
+        },
+        confirmButton = {
+            TextButton({ confirmExit = false; onDismiss() }) { Text("Discard", color = L.red) }
+        },
+        dismissButton = {
+            TextButton({ confirmExit = false }) { Text("Keep editing", color = L.text) }
+        }
+    )
 
     if (addingPerson) {
         var nm by remember { mutableStateOf("") }
