@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.items as lazyItems
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatListBulleted
@@ -37,6 +39,7 @@ import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -203,7 +206,7 @@ private fun SettingsHome(go: (String) -> Unit) {
         item { Cap("Entry & reminders", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text) }
         item {
             Panel(Modifier.padding(horizontal = 16.dp)) {
-                NavRow("Payment reminders", "Prompts & quiet periods", Icons.Rounded.Notifications, false) { go("reminders") }
+                NavRow("Payment reminders", "Instant or quiet prompts", Icons.Rounded.Notifications, false) { go("reminders") }
                 NavRow("Daily check-in", null, Icons.Rounded.Today, false) { go("habits") }
                 NavRow("Expense & income heads", "Names, icons & order", Icons.Rounded.Label, false) { go("categories") }
                 NavRow("Entry form layout", "Drag, show or hide fields", Icons.Rounded.FormatListBulleted, false) { go("entryform") }
@@ -355,60 +358,131 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val p = vm.prefs
     val remindersOn by p.remindersEnabled.collectAsState()
-    val cd by p.cooldownSec.collectAsState()
+    val mode by p.reminderMode.collectAsState()
+    val dwell by p.dwellSec.collectAsState()
     val watch by p.watchApps.collectAsState()
+    val links by p.appAccounts.collectAsState()
+    val allAccs by vm.orderedAccounts.collectAsState()
+    // Keep a linked account visible even if it was archived later, so it can be unlinked.
+    val linkedIds = remember(links) { links.values.flatten().toSet() }
+    val accs = remember(allAccs, linkedIds) { allAccs.filter { !it.archived || it.id in linkedIds } }
     var installed by remember { mutableStateOf(listOf<Pair<String, String>>()) }
     var browse by remember { mutableStateOf(false) }
+    var editingPkg by remember { mutableStateOf<String?>(null) }
+    var statusHelp by remember { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     LaunchedEffect(Unit) { installed = withContext(Dispatchers.IO) { loadLaunchables(ctx) } }
     val usageOk = remember(tick) { Perms.usage(ctx) }
     val notifOk = remember(tick) { Perms.notifications(ctx) }
     val notif = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val suggested = remember(installed, watch) { installed.filter { looksLikePayment(it.first, it.second) && it.second !in watch }.take(6) }
+    val suggested = remember(installed, watch) {
+        installed.filter { looksLikePayment(it.first, it.second) && it.second !in watch }.take(3)
+    }
+    val appCount = if (watch.size == 1) "1 app" else "${watch.size} apps"
+    val status = when {
+        !remindersOn -> "Off"
+        !usageOk -> "Needs usage access"
+        !notifOk -> "Allow notifications"
+        mode == "INSTANT" -> "On · Instant · $appCount"
+        else -> "On · Quiet · $appCount"
+    }
 
     SubPage("Payment reminders", onBack) {
         item {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                CapInfo("How it works", "Arthak sees only which payment app you opened, then asks expense, income or wrong call. No notification text, SMS, screens, contacts, balances or amounts. You type those yourself. Built as a hobby project: no account, cloud, ads or data selling.", color = L.text)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("On", remindersOn) {
+                Panel {
+                    Column(Modifier.padding(16.dp)) {
+                        SwitchRow("Payment reminders", remindersOn) {
+                            p.setRemindersEnabled(it)
+                            MonitorController.sync(ctx)
+                        }
+                        Text(
+                            status,
+                            color = if (remindersOn && usageOk && notifOk) L.green else L.muted,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    ModeTile("Instant", "Ask when you leave a payment app", Icons.Rounded.Bolt, mode == "INSTANT") {
                         p.setRemindersEnabled(true)
+                        p.setMode("INSTANT")
                         MonitorController.sync(ctx)
+                        if (!p.monitorNoticeSeen.value) {
+                            p.setMonitorNoticeSeen(true)
+                            statusHelp = true
+                        }
                     }
-                    Chip("Off", !remindersOn) {
-                        p.setRemindersEnabled(false)
+                    ModeTile("Quiet", "Check every 15 minutes", Icons.Rounded.Schedule, mode == "QUIET") {
+                        p.setRemindersEnabled(true)
+                        p.setMode("QUIET")
                         MonitorController.sync(ctx)
                     }
                 }
-                InfoTip("Checks about every 15 minutes. Short glances are ignored, and one summary replaces repeated prompts.")
-                UsageSetupSteps(usageOk, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
-                if (!Perms.notificationPermission(ctx)) MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
-                else if (!notifOk) MonoButton("Open notification settings", {
-                    ctx.openSafely(Perms.notificationSettings(ctx))
-                }, filled = false)
+                if (mode == "INSTANT") {
+                    Cap("Notify after", color = L.text)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        StepButton("−") { p.setDwell(dwell - 5) }
+                        Text("${dwell}s", color = L.text, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.width(56.dp))
+                        StepButton("+") { p.setDwell(dwell + 5) }
+                        Spacer(Modifier.weight(1f))
+                        Text("in the app", color = L.muted, fontSize = 12.sp)
+                    }
+                    Text(
+                        "The prompt appears when you leave the app, so an ongoing payment is never interrupted.",
+                        color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                    )
+                    StatusLink(Icons.Rounded.Notifications, "About the status notification") { statusHelp = true }
+                } else {
+                    Text(
+                        "Checks about every 15 minutes. Short glances are ignored, and one summary replaces repeated prompts.",
+                        color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                    )
+                }
+                if (!usageOk) {
+                    UsageSetupSteps(false, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
+                } else {
+                    Cap("Usage access ready", color = L.green)
+                }
+                if (!Perms.notificationPermission(ctx)) {
+                    MonoButton("Allow notifications", { notif.launch(Manifest.permission.POST_NOTIFICATIONS) }, filled = false)
+                } else if (!notifOk) {
+                    MonoButton("Open notification settings", { ctx.openSafely(Perms.notificationSettings(ctx)) }, filled = false)
+                }
                 StatusPill(DetectStatus("Payment prompts", remindersOn && usageOk && notifOk), null)
-                CapInfo("Quiet period", "After one prompt, that app stays quiet for this long.", color = L.text)
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("10s" to 10, "30s" to 30, "1m" to 60, "2m" to 120, "5m" to 300, "10m" to 600).forEach { (l, s2) -> Chip(l, cd == s2) { p.setCooldown(s2) } }
-                }
             }
         }
         item { Cap("Apps I watch", Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp), color = L.text) }
         item {
-            if (watch.isEmpty()) Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
-            else Panel(Modifier.padding(horizontal = 16.dp)) {
-                val pkgs = watch.toList().sorted()
-                pkgs.forEachIndexed { i, pkg ->
-                    val label = remember(pkg) { Perms.label(ctx, pkg) }
-                    Row(Modifier.fillMaxWidth().padding(16.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        AppIcon(pkg, 42.dp)
-                        Spacer(Modifier.width(14.dp))
-                        Text(label, color = L.text, fontSize = 15.sp, maxLines = 1, modifier = Modifier.weight(1f))
-                        Icon(Icons.Rounded.Close, "Remove", tint = L.muted,
-                            modifier = Modifier.size(22.dp).clickable { p.setWatched(pkg, false); MonitorController.sync(ctx) })
+            if (watch.isEmpty()) {
+                Text("None yet. Add the apps you pay with below.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 0.dp, 24.dp, 8.dp))
+            } else {
+                Panel(Modifier.padding(horizontal = 16.dp)) {
+                    val pkgs = watch.toList().sorted()
+                    pkgs.forEachIndexed { i, pkg ->
+                        val label = remember(pkg) { Perms.label(ctx, pkg) }
+                        val ids = links[pkg].orEmpty()
+                        val accText = when {
+                            ids.isEmpty() -> "No account"
+                            ids.size == 1 -> accs.firstOrNull { it.id in ids }?.name ?: "1 account"
+                            else -> "${ids.size} accounts"
+                        }
+                        Row(Modifier.fillMaxWidth().padding(16.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AppIcon(pkg, 42.dp)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(label, color = L.text, fontSize = 15.sp, maxLines = 1)
+                                Text(
+                                    accText, color = L.muted, fontSize = 12.sp,
+                                    modifier = Modifier.clickable { editingPkg = pkg }
+                                )
+                            }
+                            Icon(Icons.Rounded.Close, "Remove", tint = L.muted,
+                                modifier = Modifier.size(22.dp).clickable { p.setWatched(pkg, false); MonitorController.sync(ctx) })
+                        }
+                        if (i < pkgs.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                     }
-                    if (i < pkgs.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                 }
             }
         }
@@ -436,6 +510,30 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
         item { Box(Modifier.padding(24.dp)) { MonoButton("Browse all apps", { browse = true }, filled = false) } }
     }
 
+    if (statusHelp) AlertDialog(
+        onDismissRequest = { statusHelp = false },
+        containerColor = L.surface, shape = RoundedCornerShape(16.dp),
+        title = { Cap("Status notification", color = L.text) },
+        text = {
+            Text(
+                "Android requires one small notification while instant prompts are on. It never shows an amount, merchant or app name.\n\n" +
+                    "On Android 13 or newer you can swipe it away and Arthak keeps watching. On older versions it stays until you switch to Quiet.",
+                color = L.muted, fontSize = 13.sp, lineHeight = 19.sp
+            )
+        },
+        confirmButton = { TextButton({ statusHelp = false }) { Text("Got it") } },
+        dismissButton = {
+            TextButton({
+                statusHelp = false
+                ctx.openSafely(
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                        .putExtra(Settings.EXTRA_CHANNEL_ID, ReminderNotifier.CH_MONITOR)
+                )
+            }) { Text("Settings") }
+        }
+    )
+
     if (browse) {
         var q by remember { mutableStateOf("") }
         val shown = installed.filter { q.isBlank() || it.first.contains(q, true) }
@@ -456,6 +554,91 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                 }
             }
         }
+    }
+
+    editingPkg?.let { pkg ->
+        val label = remember(pkg) { Perms.label(ctx, pkg) }
+        ModalBottomSheet(
+            onDismissRequest = { editingPkg = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+            containerColor = L.surface,
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(Modifier.padding(horizontal = 24.dp)) {
+                Cap("Accounts for $label", color = L.text)
+                Text("Pick every account this app can pay from.", color = L.muted, fontSize = 12.sp)
+                Spacer(Modifier.height(8.dp))
+                if (accs.isEmpty()) Text("Add an account first.", color = L.muted, fontSize = 13.sp)
+                LazyColumn(Modifier.heightIn(max = 440.dp)) {
+                    items(accs, key = { it.id }) { a ->
+                        val on = links[pkg].orEmpty().contains(a.id)
+                        Row(
+                            Modifier.fillMaxWidth().clickable {
+                                p.toggleAppAccount(pkg, a.id)
+                                MonitorController.sync(ctx)
+                            }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(a.name, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            Checkbox(on, null, colors = CheckboxDefaults.colors(checkedColor = L.accent, checkmarkColor = L.onAccent, uncheckedColor = L.muted))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                MonoButton("Done", { editingPkg = null }, filled = false)
+                Spacer(Modifier.height(24.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.ModeTile(
+    title: String, sub: String, icon: ImageVector, selected: Boolean, onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        Modifier.weight(1f).clip(shape)
+            .background(if (selected) L.accent.copy(alpha = 0.12f) else L.surface)
+            .border(1.dp, if (selected) L.accent else L.border, shape)
+            .tactile(onClick).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape)
+                    .background(if (selected) L.accent else L.text.copy(alpha = 0.08f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = if (selected) L.onAccent else L.text, modifier = Modifier.size(19.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            if (selected) Icon(Icons.Rounded.Check, "Selected", tint = L.accent, modifier = Modifier.size(18.dp))
+        }
+        Text(title, color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(sub, color = L.muted, fontSize = 11.sp, lineHeight = 15.sp)
+    }
+}
+
+@Composable
+private fun StepButton(text: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(11.dp)
+    Box(
+        Modifier.size(38.dp).clip(shape).border(1.dp, L.border, shape).background(L.surface).tactile(onClick),
+        contentAlignment = Alignment.Center
+    ) { Text(text, color = L.text, fontSize = 18.sp) }
+}
+
+@Composable
+private fun StatusLink(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, tint = L.muted, modifier = Modifier.size(16.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
+        Text("›", color = L.muted, fontSize = 16.sp)
     }
 }
 

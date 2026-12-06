@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -570,6 +571,16 @@ fun AddEditTransactionSheet(
     // Keep an already-selected archived account visible while editing an old transaction,
     // so saving a note never silently moves money to a different account.
     val activeAccounts = accounts.filter { !it.archived || it.id == accId || it.id == toId }
+    // A payment prompt puts the app's linked accounts at the top of the existing picker.
+    val ctx = LocalContext.current
+    val linkedAccounts = remember(d.fromPkg) {
+        if (d.fromPkg.isBlank()) emptySet()
+        else AppPrefs.get(ctx).appAccounts.value[d.fromPkg].orEmpty()
+    }
+    val pickerAccounts = remember(activeAccounts, linkedAccounts) {
+        if (linkedAccounts.isEmpty()) activeAccounts
+        else activeAccounts.sortedBy { if (it.id in linkedAccounts) 0 else 1 }
+    }
     LaunchedEffect(activeAccounts) { if (accId == 0L && activeAccounts.isNotEmpty()) accId = activeAccounts.first().id }
     LaunchedEffect(Unit) {
         // No forced keyboard: the + flow opens calmly and the amount is tapped only when wanted.
@@ -1147,7 +1158,7 @@ fun AddEditTransactionSheet(
     accountPicker?.let { target ->
         AccountPickerSheet(
             title = when (target) { "FROM" -> "Move money from"; "TO" -> "Move money to"; else -> "Pay from" },
-            accounts = activeAccounts,
+            accounts = pickerAccounts,
             selectedId = if (target == "TO") toId else accId,
             onPick = { id ->
                 if (target == "TO") { toId = id } else { accId = id; accTouched = true }

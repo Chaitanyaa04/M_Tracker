@@ -152,7 +152,7 @@ class MainActivity : FragmentActivity() {
             if (type !in ALLOWED_INTERNAL_TYPES) { i.removeExtra(Extras.TYPE); return }
             val nid = i.getIntExtra(Extras.NOTIF_ID, -1)
             if (nid >= 0) NotificationManagerCompat.from(this).cancel(nid)
-            vm.fromReminder(type, i.getLongExtra(Extras.ACCOUNT, 0L), i.getLongExtra(Extras.PENDING, 0L))
+            vm.fromReminder(type, i.getLongExtra(Extras.ACCOUNT, 0L), i.getLongExtra(Extras.PENDING, 0L), i.getStringExtra(Extras.PKG) ?: "")
             i.removeExtra(Extras.TYPE)
         } else {
             // Untrusted/external intents (including static launcher shortcuts) may only open an empty EXPENSE or INCOME draft.
@@ -166,7 +166,7 @@ class MainActivity : FragmentActivity() {
     }
 
     companion object {
-        private val ALLOWED_OPEN_PAGES = setOf("home", "updates", "security", "data", "reminders")
+        private val ALLOWED_OPEN_PAGES = setOf("home", "updates", "security", "data", "reminders", "unlogged")
         private val ALLOWED_INTERNAL_TYPES = setOf("EXPENSE", "INCOME", "TRANSFER")
         private val ALLOWED_SHORTCUT_TYPES = setOf("EXPENSE", "INCOME")
     }
@@ -245,6 +245,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     var lastBack by remember { mutableLongStateOf(0L) }
     var quickConfig by rememberSaveable { mutableStateOf(false) }
     var settingsStart by remember { mutableStateOf("home") }
+    var pendingFocus by remember { mutableIntStateOf(0) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val draft by vm.draft.collectAsState()
@@ -271,7 +272,19 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
     val trips by vm.trips.collectAsState()
     val latest by vm.prefs.latestTag.collectAsState()
     val target by vm.settingsTarget.collectAsState()
-    LaunchedEffect(target) { target?.let { settingsStart = it; showSettings = true; vm.settingsTarget.value = null } }
+    LaunchedEffect(target) {
+        target?.let {
+            if (it == "unlogged") {
+                tab = 0
+                showSettings = false
+                pendingFocus++
+            } else {
+                settingsStart = it
+                showSettings = true
+            }
+            vm.settingsTarget.value = null
+        }
+    }
 
     fun deleteTxn(tx: Txn) {
         vm.delete(
@@ -370,7 +383,8 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                         0 -> LedgerScreen(
                             vm,
                             onDelete = { tx -> deleteTxn(tx) },
-                            onPending = { p, a -> if (a == "DISMISS") vm.dismissPending(p) else vm.fromPending(p, a) }
+                            onPending = { p, a -> if (a == "DISMISS") vm.dismissPending(p) else vm.fromPending(p, a) },
+                            focusPending = pendingFocus
                         )
                         1 -> AccountsScreen(vm, onTransfer = { vm.newDraft("TRANSFER") },
                             onMsg = { m -> scope.launch { snackbar.showSnackbar(m) } })

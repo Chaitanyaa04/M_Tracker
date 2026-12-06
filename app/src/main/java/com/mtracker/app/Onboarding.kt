@@ -92,6 +92,7 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
     val bal by vm.balances.collectAsState()
     val hour by vm.prefs.checkinHour.collectAsState()
     var wantReminders by rememberSaveable { mutableStateOf(true) }
+    var reminderSeed by rememberSaveable { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { tick++ }
     val usageOk = remember(tick) { Perms.usage(ctx) }
@@ -108,7 +109,14 @@ fun Onboarding(vm: MainViewModel, onDone: () -> Unit) {
 
     LaunchedEffect(wantReminders, suggested) {
         vm.prefs.setRemindersEnabled(wantReminders)
-        suggested.forEach { (_, pkg) -> vm.prefs.setWatched(pkg, wantReminders) }
+        // Seed the suggested apps once. Recomposition must not re-add an app the user removed.
+        if (wantReminders && !reminderSeed && suggested.isNotEmpty()) {
+            suggested.forEach { (_, pkg) -> vm.prefs.setWatched(pkg, true) }
+            reminderSeed = true
+        } else if (!wantReminders && reminderSeed) {
+            suggested.forEach { (_, pkg) -> vm.prefs.setWatched(pkg, false) }
+            reminderSeed = false
+        }
     }
 
     Column(Modifier.fillMaxSize().background(L.bg).statusBarsPadding().navigationBarsPadding().padding(28.dp)) {

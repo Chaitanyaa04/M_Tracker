@@ -34,7 +34,9 @@ object Extras {
     const val OPEN = "x_open"
     const val TOKEN = "x_token"
     const val ACTION_NO_SPEND = "com.mtracker.app.NO_SPEND"
+    /** Kept only so an old, already-posted notification still resolves to Ignore. */
     const val ACTION_WRONG = "com.mtracker.app.WRONG_CALL"
+    const val ACTION_IGNORE = "com.mtracker.app.IGNORE"
 }
 
 /** Opens a system settings screen safely; some OEM/stripped ROMs omit these activities. */
@@ -194,6 +196,14 @@ class AppPrefs private constructor(c: Context) {
     val parenNegatives = MutableStateFlow(sp.getBoolean("negparen", false))   // (₹…) instead of −₹…
     /** package -> apps we watch for a payment visit. Account ids are never stored here. */
     val watchApps = MutableStateFlow(loadWatchApps())
+    /** INSTANT uses a foreground service; QUIET checks every ~15 minutes. */
+    val reminderMode = MutableStateFlow(loadReminderMode())
+    /** Seconds in a payment app before leaving is worth a prompt. */
+    val dwellSec = MutableStateFlow((sp.getInt("dwell", sp.getInt("delay", 10))).coerceIn(5, 60))
+    /** package -> every account that app can pay from (credit card, bank, wallet). */
+    val appAccounts = MutableStateFlow(loadAppAccounts())
+    /** One-time explanation of the notification Android requires for instant prompts. */
+    val monitorNoticeSeen = MutableStateFlow(sp.getBoolean("monitornotice", false))
 
     /** Per-install random secret used to verify internal notification PendingIntents arriving at exported MainActivity. */
     @Volatile private var intentTokenCache: String? = null
@@ -273,6 +283,37 @@ class AppPrefs private constructor(c: Context) {
         }
         sp.edit().putString("watchapps", apps.joinToString(";")).apply()
         return apps
+    }
+
+    /**
+     * Instant is the default because the prompt is the feature: it fires when you leave
+     * a payment app. Quiet is the opt-out for anyone who rejects the status notification.
+     * Existing installs keep an explicit `live` / `mode` choice.
+     */
+    private fun loadReminderMode(): String {
+        val stored = sp.getString("mode", null)
+        if (stored == "INSTANT" || stored == "QUIET") return stored
+        if (sp.contains("live")) return if (sp.getBoolean("live", true)) "INSTANT" else "QUIET"
+        return "INSTANT"
+    }
+
+    /**
+     * Read every account an app can pay from. The old key is still present on installs
+     * that used the multi-account picker, so a rollback and this restore both work.
+     */
+    private fun loadAppAccounts(): Map<String, Set<Long>> {
+        val stored = sp.getString("app_accounts", null)
+        if (stored != null) return AppLinks.decode(stored)
+        val legacy = sp.getString("apps", "") ?: ""
+        val migrated = legacy.split(';').mapNotNull { part ->
+            val at = part.indexOf('=')
+            if (at <= 0) return@mapNotNull null
+            val pkg = part.substring(0, at).trim()
+            val id = part.substring(at + 1).trim().toLongOrNull()?.takeIf { it > 0L }
+            if (pkg.isEmpty() || id == null) null else pkg to setOf(id)
+        }.toMap()
+        if (migrated.isNotEmpty()) sp.edit().putString("app_accounts", AppLinks.encode(migrated)).apply()
+        return migrated
     }
 
     fun setTheme(v: String) { theme.value = v; sp.edit().putString("theme", v).apply() }
@@ -420,12 +461,55 @@ class AppPrefs private constructor(c: Context) {
         sp.edit().putString("monthlyonly", next.joinToString(";") { Uri.encode(it) }).apply()
     }
     fun setParenNegatives(v: Boolean) { parenNegatives.value = v; sp.edit().putBoolean("negparen", v).apply() }
+    fun setMode(v: String) {
+        val next = if (v == "INSTANT") "INSTANT" else "QUIET"
+        reminderMode.value = next
+        sp.edit().putString("mode", next).apply()
+    }
+    fun setDwell(v: Int) {
+        val next = v.coerceIn(5, 60)
+        dwellSec.value = next
+        sp.edit().putInt("dwell", next).apply()
+    }
+    fun setMonitorNoticeSeen(v: Boolean) {
+        monitorNoticeSeen.value = v
+        sp.edit().putBoolean("monitornotice", v).apply()
+    }
     /** Remember which apps the user wants watched. No account or amount is stored. */
     fun setWatched(pkg: String, on: Boolean) {
         if (pkg.isBlank()) return
         val next = if (on) watchApps.value + pkg else watchApps.value - pkg
         watchApps.value = next
         sp.edit().putString("watchapps", next.sorted().joinToString(";")).apply()
+    }
+
+    /** Every account this app can pay from. Empty removes the app's mapping. */
+    fun setAppAccounts(pkg: String, ids: Set<Long>) {
+        if (pkg.isBlank()) return
+        val clean = ids.filter { it > 0L }.toSet()
+        val all = appAccounts.value.toMutableMap()
+        if (clean.isEmpty()) all.remove(pkg) else all[pkg] = clean
+        appAccounts.value = all
+        sp.edit().putString("app_accounts", AppLinks.encode(all)).apply()
+
+        // Keep the old single-account key valid so a rollback still sees the app.
+        val legacy = (sp.getString("apps", "") ?: "")
+            .split(';').filter { it.contains('=') }
+            .associate { it.substringBefore('=') to (it.substringAfter('=').toLongOrNull() ?: 0L) }
+            .toMutableMap()
+        if (clean.isEmpty()) legacy.remove(pkg) else legacy[pkg] = clean.minOrNull() ?: 0L
+        sp.edit().putString("apps", legacy.entries.joinToString(";") { "${it.key}=${it.value}" }).apply()
+    }
+
+    fun toggleAppAccount(pkg: String, accountId: Long) {
+        val current = appAccounts.value[pkg].orEmpty()
+        setAppAccounts(pkg, if (accountId in current) current - accountId else current + accountId)
+    }
+
+    /** First linked account in the user's saved order; the entry sheet still lets them change it. */
+    fun preferredAccount(pkg: String): Long? {
+        val ids = appAccounts.value[pkg].orEmpty()
+        return accountOrder.value.firstOrNull { it in ids } ?: ids.minOrNull()
     }
 
     companion object {
@@ -468,10 +552,17 @@ object Perms {
 }
 
 object MonitorController {
-    /** One quiet ~15 min background scan. No foreground service and no status notification. */
+    /** Instant uses the payment-app foreground service; quiet uses one ~15 minute scan. */
     fun sync(c: Context) {
         val p = AppPrefs.get(c)
         val have = p.remindersEnabled.value && p.watchApps.value.isNotEmpty() && Perms.usage(c)
-        UsageScanScheduler.sync(c, have)
+        val instant = have && p.reminderMode.value == "INSTANT"
+        val service = Intent(c, AppLaunchMonitorService::class.java)
+        try {
+            if (instant) ContextCompat.startForegroundService(c, service) else c.stopService(service)
+        } catch (e: Exception) {
+            // Some OEM builds refuse a background start; the next app resume retries.
+        }
+        UsageScanScheduler.sync(c, have && !instant)
     }
 }

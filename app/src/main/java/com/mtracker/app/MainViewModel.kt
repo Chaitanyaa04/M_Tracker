@@ -50,6 +50,8 @@ data class Draft(
     val tag: String = "",
     val exclude: Boolean = false,
     val pendingId: Long = 0,
+    /** Package that produced a payment prompt, used only to order its linked accounts. */
+    val fromPkg: String = "",
     val repeat: String = "NEVER",
     val routeFrom: String = "",
     val routeTo: String = "",
@@ -301,10 +303,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A payment prompt opens the head tray first; amount and merchant are entered manually. */
-    fun fromReminder(type: String, accountId: Long, pendingId: Long) =
-        openEntry(draftFor(type, accountId, 0L, pendingId), type != "TRANSFER")
+    fun fromReminder(type: String, accountId: Long, pendingId: Long, pkg: String = "") =
+        openEntry(draftFor(type, accountId, 0L, pendingId).copy(fromPkg = pkg), type != "TRANSFER")
 
-    fun fromPending(p: Pending, type: String) = fromReminder(type, p.accountId, p.id)
+    fun fromPending(p: Pending, type: String) = fromReminder(type, p.accountId, p.id, p.pkg)
 
     fun dismissPending(p: Pending) = viewModelScope.launch {
         repo.deletePending(p.id)

@@ -29,7 +29,7 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         val watch = p.watchApps.value
         if (!p.remindersEnabled.value || watch.isEmpty() || !Perms.usage(c)) return Result.success()
         val now = System.currentTimeMillis()
-        val since = p.lastScan.value.takeIf { it > 0 } ?: (now - 15 * 60_000)
+        val since = maxOf(p.lastScan.value, now - 15 * 60_000L)
 
         val usm = c.getSystemService(UsageStatsManager::class.java)
         val ev = usm.queryEvents(since, now)
@@ -57,7 +57,7 @@ class UsageScanWorker(ctx: Context, p: WorkerParameters) : CoroutineWorker(ctx, 
         for ((pkg, start, dur) in visits.sortedBy { it.second }) {
             if (dur < MIN_DWELL_MS) continue                                       // a glance, not a payment
             if (!p.tryClaimPrompt(pkg, start, p.cooldownMs())) continue             // still inside the quiet period
-            dao.insertPending(Pending(time = start, pkg = pkg, label = Perms.label(c, pkg), accountId = 0L))
+            dao.insertPending(Pending(time = start, pkg = pkg, label = Perms.label(c, pkg), accountId = p.preferredAccount(pkg) ?: 0L))
             added++
         }
         p.setLastScan(now)

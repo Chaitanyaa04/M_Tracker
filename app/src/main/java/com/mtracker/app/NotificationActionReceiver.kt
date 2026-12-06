@@ -13,8 +13,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val nid = i.getIntExtra(Extras.NOTIF_ID, -1)
         val pid = i.getLongExtra(Extras.PENDING, 0L)
         val nm = NotificationManagerCompat.from(c)
-        // Wrong call is safe even with App Lock: it only deletes a prompt, never a ledger row.
-        if (i.action == Extras.ACTION_WRONG) {
+        // Ignore is safe even with App Lock: it only deletes a prompt, never a ledger row.
+        // ACTION_WRONG is the old name for the same action, kept for stale notifications.
+        if (i.action == Extras.ACTION_IGNORE || i.action == Extras.ACTION_WRONG) {
             nm.cancel(nid)
             if (pid != 0L) async(c) { it.dao().deletePending(pid) }
             return
@@ -43,7 +44,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.action == Intent.ACTION_BOOT_COMPLETED) {
+        if (i.action == Intent.ACTION_BOOT_COMPLETED || i.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             MonitorController.sync(c)
             UpdateScheduler.sync(c)
             CheckinScheduler.sync(c)

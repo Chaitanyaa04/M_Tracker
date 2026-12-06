@@ -64,7 +64,8 @@ fun dayHeading(ms: Long): String {
 @Composable
 fun LedgerScreen(
     vm: MainViewModel,
-    onDelete: (Txn) -> Unit, onPending: (Pending, String) -> Unit, modifier: Modifier = Modifier
+    onDelete: (Txn) -> Unit, onPending: (Pending, String) -> Unit,
+    focusPending: Int = 0, modifier: Modifier = Modifier
 ) {
     val txns by vm.txns.collectAsState()
     val accs by vm.orderedAccounts.collectAsState()
@@ -84,6 +85,15 @@ fun LedgerScreen(
     var period by rememberSaveable { mutableStateOf("TODAY") }
     var selectedDay by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(period, offset) { selectedDay = 0L }
+    LaunchedEffect(focusPending) {
+        if (focusPending > 0) {
+            period = "TODAY"
+            offset = 0
+            selectedDay = 0L
+            searching = false
+            query = ""
+        }
+    }
 
     val sel = LocalDate.now().withDayOfMonth(1).plusMonths(offset.toLong())
     val lo = dayMillis(sel)
@@ -263,7 +273,7 @@ fun PendingRow(p: Pending, onAction: (Pending, String) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Chip("Expense", true) { onAction(p, "EXPENSE") }
                     Chip("Income", false) { onAction(p, "INCOME") }
-                    Chip("Wrong call", false) { onAction(p, "DISMISS") }
+                    Chip("Ignore", false) { onAction(p, "DISMISS") }
                 }
             }
         }

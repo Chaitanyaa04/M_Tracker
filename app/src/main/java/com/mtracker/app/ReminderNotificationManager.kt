@@ -8,6 +8,10 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 private const val PI_FLAGS = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
@@ -26,8 +30,10 @@ fun activityPi(c: Context, rc: Int, type: String?, extra: Intent.() -> Unit = {}
 
 object ReminderNotifier {
     const val CH = "reminders"
+    const val CH_MONITOR = "monitor"
     const val CH_CHECKIN = "checkin"
     const val CH_UPDATE = "updates"
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun ensureChannels(c: Context) {
         val nm = c.getSystemService(NotificationManager::class.java)
@@ -35,6 +41,10 @@ object ReminderNotifier {
             NotificationChannel(CH, "Payment reminders", NotificationManager.IMPORTANCE_HIGH).apply {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             }
+        )
+        // Minimum importance: Android requires this line while instant detection runs.
+        nm.createNotificationChannel(
+            NotificationChannel(CH_MONITOR, "Detection status", NotificationManager.IMPORTANCE_MIN)
         )
         nm.createNotificationChannel(
             NotificationChannel(CH_CHECKIN, "Daily check-in", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -46,6 +56,20 @@ object ReminderNotifier {
                 lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             }
         )
+    }
+
+    /** One prompt per quiet period. No amount or merchant is read from anywhere. */
+    fun show(c: Context, pkg: String, label: String, accountId: Long) {
+        val app = c.applicationContext
+        scope.launch {
+            val p = AppPrefs.get(app)
+            val now = System.currentTimeMillis()
+            if (!p.tryClaimPrompt(pkg, now, p.cooldownMs())) return@launch
+            val pid = AppDatabase.get(app).dao().insertPending(
+                Pending(time = now, pkg = pkg, label = label, accountId = accountId)
+            )
+            post(app, pid, pkg, label, accountId)
+        }
     }
 
     /** One summary for the latest quiet scan. No amount or merchant is read from anywhere. */
@@ -62,10 +86,12 @@ object ReminderNotifier {
         nm.notify(4, NotificationCompat.Builder(c, CH)
             .setSmallIcon(R.drawable.ic_stat_rupee)
             .setContentTitle(if (count == 1) "1 payment visit to log" else "$count payment visits to log")
-            .setContentText("Tap to review. Mark mistakes as wrong call.")
+            .setContentText("Tap to review. Ignore anything that was not a payment.")
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(pub)
-            .setAutoCancel(true).setContentIntent(activityPi(c, 8001, null) { putExtra(Extras.OPEN, "reminders") }).build())
+            .setAutoCancel(true)
+            .setContentIntent(activityPi(c, 8001, null) { putExtra(Extras.OPEN, "unlogged") })
+            .build())
     }
 
     /** Stable id per tag, so Developer channel can stack one notice per release. */
@@ -99,6 +125,57 @@ object ReminderNotifier {
             .setContentIntent(activityPi(c, 8004, null) { putExtra(Extras.OPEN, "data") })
             .build())
     }
+
+    @SuppressLint("MissingPermission")
+    private fun post(c: Context, pid: Long, pkg: String, label: String, accountId: Long) {
+        ensureChannels(c)
+        val nm = NotificationManagerCompat.from(c)
+        if (!nm.areNotificationsEnabled()) return
+        val nid = pendingNotificationId(pid)
+        val appLocked = AppPrefs.get(c).lockEnabled.value
+
+        // Opening Expense / Income only creates an empty draft. No ledger write happens from the notification.
+        fun draft(type: String, rc: Int) = activityPi(c, nid * 8 + rc, type) {
+            putExtra(Extras.ACCOUNT, accountId)
+            putExtra(Extras.PKG, pkg)
+            putExtra(Extras.NOTIF_ID, nid)
+            putExtra(Extras.PENDING, pid)
+        }
+        val ignore = PendingIntent.getBroadcast(
+            c, nid * 8 + 3,
+            Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_IGNORE).setPackage(c.packageName)
+                .putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.PENDING, pid),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val pub = NotificationCompat.Builder(c, CH)
+            .setSmallIcon(R.drawable.ic_stat_rupee)
+            .setContentTitle("Arthak")
+            .setContentText("Payment reminder — unlock to view")
+            .build()
+
+        val b = NotificationCompat.Builder(c, CH)
+            .setSmallIcon(R.drawable.ic_stat_rupee)
+            .setContentTitle("Did you pay via $label?")
+            .setContentText(
+                if (appLocked) "Open Arthak and unlock to log it."
+                else "Choose expense, income or ignore. You enter the details."
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(pub)
+            .setAutoCancel(true).setOnlyAlertOnce(true)
+            .setTimeoutAfter(30 * 60_000L)   // it also stays in the app under "Unlogged payments"
+            .setContentIntent(draft("EXPENSE", 0))
+
+        if (!appLocked) {
+            b.addAction(0, "Expense", draft("EXPENSE", 1))
+            b.addAction(0, "Income", draft("INCOME", 2))
+            b.addAction(0, "Ignore", ignore)
+        }
+        nm.notify(nid, b.build())
+    }
 }
 
 /** Evening nudge: unlogged payments, or nothing logged today. */
@@ -125,7 +202,7 @@ object CheckinNotifier {
             .setPublicVersion(pub)
             .setAutoCancel(true)
             .setContentIntent(activityPi(c, 7001, if (pending > 0) null else "EXPENSE") {
-                if (pending > 0) putExtra(Extras.OPEN, "reminders")
+                if (pending > 0) putExtra(Extras.OPEN, "unlogged")
                 putExtra(Extras.NOTIF_ID, ID)
             })
             .addAction(0, "Add expense", activityPi(c, 7002, "EXPENSE") { putExtra(Extras.NOTIF_ID, ID) })
