@@ -360,6 +360,7 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
     val remindersOn by p.remindersEnabled.collectAsState()
     val mode by p.reminderMode.collectAsState()
     val dwell by p.dwellSec.collectAsState()
+    val cooldown by p.cooldownSec.collectAsState()
     val watch by p.watchApps.collectAsState()
     val links by p.appAccounts.collectAsState()
     val allAccs by vm.orderedAccounts.collectAsState()
@@ -440,6 +441,21 @@ private fun RemindersPage(vm: MainViewModel, onBack: () -> Unit) {
                         color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
                     )
                 }
+                Cap("After a prompt", color = L.text)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    StepButton("−") { p.setCooldown(cooldown - 30) }
+                    Text(
+                        cooldownLabel(cooldown), color = L.text, fontSize = 18.sp, textAlign = TextAlign.Center,
+                        modifier = Modifier.width(76.dp)
+                    )
+                    StepButton("+") { p.setCooldown(cooldown + 30) }
+                    Spacer(Modifier.weight(1f))
+                    Text("same app", color = L.muted, fontSize = 12.sp)
+                }
+                Text(
+                    "That app stays quiet for this long. A different app can still prompt, so a second payment is not missed.",
+                    color = L.muted, fontSize = 12.sp, lineHeight = 17.sp
+                )
                 if (!usageOk) {
                     UsageSetupSteps(false, { openAppInfo(ctx) }, { ctx.openSafely(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) })
                 } else {
@@ -627,6 +643,12 @@ private fun StepButton(text: String, onClick: () -> Unit) {
         Modifier.size(38.dp).clip(shape).border(1.dp, L.border, shape).background(L.surface).tactile(onClick),
         contentAlignment = Alignment.Center
     ) { Text(text, color = L.text, fontSize = 18.sp) }
+}
+
+private fun cooldownLabel(sec: Int): String = when {
+    sec < 60 -> "${sec}s"
+    sec % 60 == 0 -> "${sec / 60}m"
+    else -> "${sec / 60}m ${sec % 60}s"
 }
 
 @Composable

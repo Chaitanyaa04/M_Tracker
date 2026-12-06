@@ -152,7 +152,9 @@ class AppPrefs private constructor(c: Context) {
     val hasBackupPassphrase = MutableStateFlow(!sp.getString("bp_ct", "").isNullOrBlank())
     val lastBackup = MutableStateFlow(sp.getLong("lastbackup", 0L))
     val backupFiles = MutableStateFlow(loadBackupFiles())
-    val cooldownSec = MutableStateFlow(sp.getInt("cooldown", 120))            // quiet period after a prompt: 10 s to 10 min
+    val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
+    /** Per-app guard after a prompt: 30 s to 5 min, in 30 s steps. */
+    val cooldownSec = MutableStateFlow(((sp.getInt("cooldown", 120)).coerceIn(30, 300) / 30) * 30)
     /** Payment reminders start on by default; onboarding "No thanks" persists an opt-out. */
     val remindersEnabled = MutableStateFlow(sp.getBoolean("reminders", true))
     val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
@@ -368,7 +370,11 @@ class AppPrefs private constructor(c: Context) {
         return LocalKeyWrap.decrypt(iv, ct)?.takeIf { it.isNotBlank() }
     }
     fun setLastBackup(v: Long) { lastBackup.value = v; sp.edit().putLong("lastbackup", v).apply() }
-    fun setCooldown(v: Int) { cooldownSec.value = v; sp.edit().putInt("cooldown", v).apply() }
+    fun setCooldown(v: Int) {
+        val next = (v.coerceIn(30, 300) / 30) * 30
+        cooldownSec.value = next
+        sp.edit().putInt("cooldown", next).apply()
+    }
     fun cooldownMs(): Long = cooldownSec.value * 1000L
     fun lastPrompt(pkg: String): Long = sp.getLong("lp_$pkg", 0L)
     fun setPrompt(pkg: String, t: Long) { sp.edit().putLong("lp_$pkg", t).apply() }
