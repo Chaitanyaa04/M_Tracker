@@ -737,7 +737,11 @@ private fun DrillSheet(request: DrillRequest, txns: List<Txn>, names: Map<Long, 
             else if (sort == "NEWEST" || sort == "OLDEST") {
                 // Day bands make a long drill-down feel like the ledger, not a wall of rows.
                 filtered.groupBy { it.date }.entries.forEach { (date, list) ->
-                    item(key = "day-$date") { DayHeaderRow(date, netOf(list), paren, pad = 0.dp) }
+                    item(key = "day-$date") {
+                        val net = list.filter { it.type == "INCOME" }.sumOf { it.amount } -
+                            list.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
+                        DayHeaderRow(date, net, paren, pad = 0.dp)
+                    }
                     items(list, key = { it.id }) { t -> line(t) }
                 }
             } else {
