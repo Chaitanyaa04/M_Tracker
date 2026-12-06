@@ -69,7 +69,7 @@ private fun ForSummaryRow(
     val context = buildList {
         if (groupFilter != 0L) add(groups.firstOrNull { it.id == groupFilter }?.name ?: "Group")
         if (tripId != 0L) add("Event · " + (trips.firstOrNull { it.id == tripId }?.name ?: "Linked"))
-        if (selected.isNotEmpty()) add(if (noteOnly) "Noted only · no dues" else "You pay ${inr(yourShare.coerceAtLeast(0.0))}")
+        if (selected.isNotEmpty()) add(if (noteOnly) "Note only · no dues" else "You pay ${inr(yourShare.coerceAtLeast(0.0))}")
     }.joinToString(" · ").ifBlank { "Tap to split with someone" }
     val shape = RoundedCornerShape(16.dp)
     Row(
@@ -113,7 +113,7 @@ private fun ForPersonRow(
         Column(Modifier.weight(1f)) {
             Text(name, color = L.text, fontSize = 15.sp, maxLines = 1)
             Text(
-                if (!selected) "Tap to include" else if (noteOnly) "Noted only · no dues" else "Owes ${inr(share)}",
+                if (!selected) "Tap to include" else if (noteOnly) "Note only · no dues" else "Owes ${inr(share)}",
                 color = if (selected) L.accent else L.muted, fontSize = 12.sp, maxLines = 1
             )
         }
@@ -173,7 +173,7 @@ fun ForSheet(
                 ) {
                     listOf(
                         Triple("Just me", justMe, onJustMe),
-                        Triple("Noted only", noteOnly, onNoteOnly),
+                        Triple("Note only", noteOnly, onNoteOnly),
                         Triple("With people", owes, onWithPeople)
                     ).forEach { (label, active, action) ->
                         Box(
@@ -186,11 +186,11 @@ fun ForSheet(
                 }
 
                 if (selected.isNotEmpty()) Num(
-                    if (noteOnly) "Bill ${inr(total)} · noted only, nobody owes you"
+                    if (noteOnly) "Bill ${inr(total)} · note only, nobody owes you"
                     else "Bill ${inr(total)} · you pay ${inr(yourShare.coerceAtLeast(0.0))}",
                     size = 13.sp, color = L.muted
                 )
-                if (owes && selected.isEmpty()) Text("Pick at least one person, or use Just me / Noted only.", color = L.muted, fontSize = 12.sp)
+                if (owes && selected.isEmpty()) Text("Pick at least one person, or use Just me / Note only.", color = L.muted, fontSize = 12.sp)
 
                 if (groups.isNotEmpty() || trips.isNotEmpty()) {
                     Cap("Filter people · link event", color = L.muted)
@@ -516,7 +516,7 @@ fun AddEditTransactionSheet(
     var routeTo by rememberSaveable(d.id) { mutableStateOf(d.routeTo) }
     var editingTo by rememberSaveable(d.id) { mutableStateOf(false) }
     val livePeople = people.map { it.id }.toSet()
-    // Old zero-owed person rows were "noted with" entries; keep that meaning when they are edited.
+    // Old zero-owed person rows were "note only" entries; keep that meaning when they are edited.
     val legacyNoteOnly = d.type == "EXPENSE" && d.personId != 0L && d.owed <= 0.0 && parseSplit(d.items) == null
     val initialShares = d.splitShares.ifEmpty {
         if (d.personId != 0L && d.personId in livePeople) mapOf(d.personId to d.owed.coerceAtLeast(0.0)) else emptyMap()
@@ -789,7 +789,7 @@ fun AddEditTransactionSheet(
                     yourShare = yourShare, noteOnly = noteOnly, onClick = { showFor = true }
                 )
                 if (peopleSel.isNotEmpty() && noteOnly) {
-                    CapInfo("Noted with", "Attached for your memory only. Nobody owes you.", color = L.text)
+                    CapInfo("Note only", "Attached for your memory only. Nobody owes you.", color = L.text)
                     Text(people.filter { it.id in peopleSel }.joinToString(", ") { it.name },
                         color = L.accent, fontSize = 14.sp)
                 } else if (peopleSel.isNotEmpty()) {

@@ -54,6 +54,13 @@ private fun shortBalance(b: Double) = when {
     else -> "settled"
 }
 
+/** A note-only split keeps the person for memory but creates no debt. */
+private fun isNoteOnly(t: Txn): Boolean {
+    if (t.type != "EXPENSE") return false
+    val sp = if (t.personId == 0L) parseSplit(t.items) else null
+    return (sp?.oneRow == true && sp.noteOnly) || (sp == null && t.owed <= 0.005)
+}
+
 /** Profile photos are copied into app-private storage and referenced by file name only. */
 private fun copyPersonPhoto(c: Context, uri: Uri): String? {
     val ext = when (c.contentResolver.getType(uri)) {
@@ -141,6 +148,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     var openGroupId by remember { mutableLongStateOf(0L) }
     var groupSettleError by remember { mutableStateOf("") }
     var deletePersonId by remember { mutableLongStateOf(0L) }
+    var histFilter by rememberSaveable { mutableIntStateOf(0) }   // 0 All · 1 Dues · 2 Note only
     val ctx = LocalContext.current
     var dialog by remember { mutableStateOf<String?>(null) }
     fun m(s: String) = if (hide) "••••" else s
@@ -229,6 +237,12 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
             val sp = if (t.type == "EXPENSE" && t.personId == 0L) parseSplit(t.items) else null
             t.personId == person.id || (sp?.oneRow == true && sp.shares.containsKey(person.id))
         }
+        val hasNotes = mine.any { isNoteOnly(it) }
+        val visible = when (histFilter) {
+            1 -> mine.filter { !isNoteOnly(it) }
+            2 -> mine.filter { isNoteOnly(it) }
+            else -> mine
+        }
         LazyColumn(modifier.fillMaxSize()) {
             item {
                 Column(Modifier.padding(24.dp, 4.dp, 24.dp, 16.dp)) {
@@ -262,11 +276,27 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     if (person.note.isNotBlank()) { Spacer(Modifier.height(12.dp)); Text(person.note, color = L.muted, fontSize = 13.sp, lineHeight = 18.sp) }
                 }
             }
-            item(key = "hist") { Cap("History", Modifier.padding(24.dp, 8.dp, 24.dp, 8.dp), color = L.text) }
-            if (mine.isEmpty()) item { Text("Nothing yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp)) }
+            item(key = "hist") {
+                Row(
+                    Modifier.fillMaxWidth().padding(24.dp, 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Cap("History", Modifier.weight(1f), color = L.text)
+                    if (hasNotes) SegmentedChoice(
+                        labels = listOf("All", "Dues", "Note only"),
+                        selected = histFilter, onSelect = { histFilter = it }, compact = true
+                    )
+                }
+            }
+            if (visible.isEmpty()) item {
+                Text(
+                    if (histFilter == 2) "No note-only entries." else "Nothing yet.",
+                    color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(24.dp, 4.dp)
+                )
+            }
             else item(key = "histlist") {
                 Panel(Modifier.padding(horizontal = 16.dp)) {
-                    mine.forEachIndexed { i, t ->
+                    visible.forEachIndexed { i, t ->
                         val title = when (t.type) {
                             "PERSON_OUT" -> "Lent"
                             "PERSON_IN" -> "Received"
@@ -276,12 +306,12 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                         val sp = if (t.personId == 0L && t.type == "EXPENSE") parseSplit(t.items) else null
                         val share = if (sp?.oneRow == true) sp.shares[person.id] ?: 0.0 else t.owed
                         val sub = dayLabel(t.date) + when {
-                            t.type == "EXPENSE" && sp?.oneRow == true && sp.noteOnly -> " · noted only (${inr(t.amount)}) · no dues"
+                            t.type == "EXPENSE" && sp?.oneRow == true && sp.noteOnly -> " · note only (${inr(t.amount)}) · no dues"
                             t.type == "EXPENSE" && sp?.oneRow == true -> " · bill ${inr(t.amount)} · share ${inr(share)}"
                             t.type == "EXPENSE" && splitGroupId(t.items) != 0L -> " · share ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed >= t.amount - 0.005 && t.owed > 0 -> " · you covered ${inr(t.amount)}"
                             t.type == "EXPENSE" && t.owed > 0 -> " · bill ${inr(t.amount)} split"
-                            t.type == "EXPENSE" -> " · noted only (${inr(t.amount)})"
+                            t.type == "EXPENSE" -> " · note only (${inr(t.amount)})"
                             t.note.isNotBlank() -> " · ${t.note}"
                             else -> ""
                         }
@@ -298,7 +328,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                             if (share != 0.0) Num(m((if (share > 0) "+" else "−") + inr(share)), size = 15.sp, color = if (share > 0) L.green else L.red)
                             else Num("—", size = 15.sp, color = L.muted)
                         }
-                        if (i < mine.lastIndex) Hairline(Modifier.padding(start = 72.dp))
+                        if (i < visible.lastIndex) Hairline(Modifier.padding(start = 72.dp))
                     }
                 }
             }

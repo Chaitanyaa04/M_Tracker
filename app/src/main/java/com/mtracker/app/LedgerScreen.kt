@@ -244,7 +244,9 @@ fun LedgerScreen(
                 )
             }
             groups.forEach { (date, list) ->
-                item(key = "h$date") { DayHeaderRow(date, netByDate[date] ?: 0.0, paren) }
+                // The date and balance already sit in the header for a single day; only repeat
+                // the band when a search spans several days.
+                if (isSearch || groups.size > 1) item(key = "h$date") { DayHeaderRow(date, netByDate[date] ?: 0.0, paren) }
                 item(key = "g$date") {
                     DayEntriesPanel(list, names, people, tripNames,
                         onOpen = { vm.edit(it) }, onDelete = onDelete)
@@ -346,7 +348,7 @@ fun TxnRow(
                     tripNames[t.tripId]?.let { "event: $it" },
                     if (n > 0) "$n items" else null,
                     if (splitWith.isNotBlank()) {
-                        if (oneRowSplit?.noteOnly == true) "noted with $splitWith · no dues"
+                        if (oneRowSplit?.noteOnly == true) "note only with $splitWith · no dues"
                         else "split with $splitWith · you pay ${inr(t.myAmount)}"
                     } else null,
                     who?.let { w ->

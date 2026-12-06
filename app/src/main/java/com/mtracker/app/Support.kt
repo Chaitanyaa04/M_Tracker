@@ -152,7 +152,6 @@ class AppPrefs private constructor(c: Context) {
     val hasBackupPassphrase = MutableStateFlow(!sp.getString("bp_ct", "").isNullOrBlank())
     val lastBackup = MutableStateFlow(sp.getLong("lastbackup", 0L))
     val backupFiles = MutableStateFlow(loadBackupFiles())
-    val lastScan = MutableStateFlow(sp.getLong("lastscan", 0L))
     /** Per-app guard after a prompt: 30 s to 5 min, in 30 s steps. */
     val cooldownSec = MutableStateFlow(((sp.getInt("cooldown", 120)).coerceIn(30, 300) / 30) * 30)
     /** Payment reminders start on by default; onboarding "No thanks" persists an opt-out. */
