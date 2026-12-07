@@ -66,7 +66,9 @@ fun dayHeading(ms: Long): String = "${dayLabel(ms)} · ${weekdayShort(ms)}"
 fun LedgerScreen(
     vm: MainViewModel,
     onDelete: (Txn) -> Unit, onPending: (Pending, String) -> Unit,
-    focusPending: Int = 0, modifier: Modifier = Modifier
+    focusPending: Int = 0,
+    onOpenBudgets: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
     val txns by vm.txns.collectAsState()
     val accs by vm.orderedAccounts.collectAsState()
@@ -190,14 +192,21 @@ fun LedgerScreen(
                 }
                 val heroOut = heroList.filter { it.type == "EXPENSE" }.sumOf { it.myAmount }
                 val heroInc = heroList.filter { it.type == "INCOME" }.sumOf { it.amount }
-                NetHero("Balance", heroInc - heroOut, heroOut, heroInc, paren)
-                if (period == "TODAY" && limit.hasCap && !searching) {
-                    Spacer(Modifier.height(10.dp))
-                    if (showDaily) SafeStrip(limit, adjusted) { vm.prefs.setAdjustedDaily(it) }
-                    else Text(
-                        "Daily card hidden. Turn it on in Settings → Appearance.",
-                        color = L.muted, fontSize = 12.sp
+                if (period == "TODAY" && !searching) {
+                    TodayHeroCard(
+                        limit = limit,
+                        net = heroInc - heroOut,
+                        moneyIn = heroInc,
+                        moneyOut = heroOut,
+                        parens = paren,
+                        adjusted = adjusted,
+                        showSafe = showDaily && limit.hasCap,
+                        showCapLink = showDaily && !limit.hasCap,
+                        onModeChange = { vm.prefs.setAdjustedDaily(it) },
+                        onOpenBudgets = onOpenBudgets
                     )
+                } else {
+                    NetHero("Balance", heroInc - heroOut, heroOut, heroInc, paren)
                 }
                 if (searching) {
                     Spacer(Modifier.height(12.dp))
@@ -426,11 +435,6 @@ fun NetHero(label: String, net: Double, out: Double, inc: Double, parens: Boolea
             }
         }
     }
-}
-
-@Composable
-fun SafeStrip(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {
-    AllowanceCard("Safe today", limit, adjusted, onModeChange)
 }
 
 @Composable

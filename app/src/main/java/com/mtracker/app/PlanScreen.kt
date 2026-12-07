@@ -324,8 +324,8 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         val left = maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0))
         val even = BudgetMath.even(cap, daysInMonth)
         val adjustedNow = BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
-        return if (adjusted) "Adjusted ${inr(adjustedNow)} · ${inr(left)} remaining"
-        else "Even ${inr(even)} · ${inr(left)} remaining"
+        return if (adjusted) "Actual ${inr(adjustedNow)} · ${inr(left)} remaining"
+        else "Plan ${inr(even)} · ${inr(left)} remaining"
     }
     val rows = (byHead.keys + caps.keys + monthlyCaps.keys).distinct()
         .filterNot(monthlyOnly::contains)
@@ -410,7 +410,7 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
 
 /**
  * The daily allowance, one calm card: what is left, how much of today's share is used,
- * how that pace lands against the monthly caps, and an Even / Adjusted switch.
+ * how that pace lands against the monthly caps, and a Plan / Actual switch.
  */
 @Composable
 fun DailyLimitCard(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {

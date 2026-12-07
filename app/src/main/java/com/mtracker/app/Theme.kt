@@ -2,8 +2,13 @@ package com.mtracker.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateIntAsState
@@ -50,6 +55,21 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selectableGroup
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,6 +83,8 @@ data class LedgerColors(
     val text: Color, val muted: Color,
     val accent: Color, val onAccent: Color,
     val green: Color, val red: Color,
+    /** Soft overspend tint: a nudge, never an alarm. */
+    val warn: Color,
     val dark: Boolean = true
 )
 
@@ -74,19 +96,19 @@ val OledColors = LedgerColors(
     bg = Color(0xFF000000), surface = Color(0xFF141414), raised = Color(0xFF202020), border = Color(0xFF3A3A3A),
     text = Color(0xFFF7F7F7), muted = Color(0xFF9C9C9C),
     accent = Color(0xFFFFFFFF), onAccent = Color(0xFF000000),
-    green = Color(0xFF4ADE80), red = Color(0xFFF87171)
+    green = Color(0xFF4ADE80), red = Color(0xFFF87171), warn = Color(0xFFE0A07A)
 )
 val PaperColors = LedgerColors(
     bg = Color(0xFFFAFAFA), surface = Color(0xFFFFFFFF), raised = Color(0xFFF2F2F2), border = Color(0xFFDCDCDC),
     text = Color(0xFF111111), muted = Color(0xFF5F5F5F),
     accent = Color(0xFF000000), onAccent = Color(0xFFFFFFFF),
-    green = Color(0xFF2E7D32), red = Color(0xFFB91C1C), dark = false
+    green = Color(0xFF2E7D32), red = Color(0xFFB91C1C), warn = Color(0xFFA8532B), dark = false
 )
 val SoftDarkColors = LedgerColors(
     bg = Color(0xFF111214), surface = Color(0xFF1B1D21), raised = Color(0xFF282C33), border = Color(0xFF42464F),
     text = Color(0xFFECECEC), muted = Color(0xFFA5A5A5),
     accent = Color(0xFFE8E8E8), onAccent = Color(0xFF111214),
-    green = Color(0xFF6EE7A0), red = Color(0xFFF87171)
+    green = Color(0xFF6EE7A0), red = Color(0xFFF87171), warn = Color(0xFFE0A07A)
 )
 
 val LocalLedger = staticCompositionLocalOf { OledColors }
@@ -422,18 +444,18 @@ fun ThinProgress(
     }
 }
 
-/** Even gives the same cap each day; Adjusted re-spreads unspent budget over the days left. */
+/** Plan gives the same cap each day; Actual re-spreads unspent budget over the days left. */
 @Composable
 fun DailyModeToggle(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
     SegmentedChoice(
-        labels = listOf("Even", "Adjusted"), selected = if (adjusted) 1 else 0,
+        labels = listOf("Plan", "Actual"), selected = if (adjusted) 1 else 0,
         onSelect = { onChange(it == 1) }, modifier = modifier
     )
 
 /**
  * The one daily-allowance card used by both Safe today and Daily limit.
  * A single calm surface: today's number, one progress line, and the total still
- * available across the remaining days for the selected Even / Adjusted mode.
+ * available across the remaining days for the selected Plan / Actual mode.
  */
 @Composable
 fun AllowanceCard(
@@ -456,7 +478,7 @@ fun AllowanceCard(
             Spacer(Modifier.width(2.dp))
             InfoTip(
                 "What you can still spend today without breaking your caps. " +
-                    "Adjusted carries unspent days forward."
+                    "Actual carries unspent days forward."
             )
             Spacer(Modifier.weight(1f))
             DailyModeToggle(adjusted, onModeChange)
@@ -506,6 +528,246 @@ fun AllowanceCard(
         }
     }
 }
+
+// ---------- home TODAY card ----------
+
+/**
+ * Two quiet words instead of a pill: the active word carries a short underline that
+ * slides between them. The touch target stays 48 dp tall while the visual stays small.
+ */
+@Composable
+fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+    val words = listOf("Plan", "Actual")
+    val selected = if (adjusted) 1 else 0
+    val density = LocalDensity.current
+    val haptic = LocalHapticFeedback.current
+    val allowHaptic = LocalHaptics.current
+
+    var firstWidth by remember { mutableIntStateOf(0) }
+    var secondWidth by remember { mutableIntStateOf(0) }
+    var textHeight by remember { mutableIntStateOf(0) }
+    val widths = listOf(firstWidth, secondWidth)
+    val gap = with(density) { 16.dp.roundToPx() }
+
+    val xPx by animateIntAsState(
+        if (selected == 0) 0 else widths[0] + gap,
+        tween(220, easing = FastOutSlowInEasing), label = "modeUnderlineX"
+    )
+    val widthPx by animateIntAsState(
+        widths.getOrElse(selected) { 0 },
+        tween(220, easing = FastOutSlowInEasing), label = "modeUnderlineW"
+    )
+    val rowHeight = with(density) { 48.dp.roundToPx() }
+    val underlineTop = (rowHeight - textHeight) / 2 + textHeight +
+        with(density) { 3.dp.roundToPx() }
+
+    Box(modifier.height(48.dp).selectableGroup()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            words.forEachIndexed { index, word ->
+                val active = index == selected
+                val source = remember { MutableInteractionSource() }
+                val pressed by source.collectIsPressedAsState()
+                Box(
+                    Modifier
+                        .onSizeChanged {
+                            if (index == 0) firstWidth = it.width else secondWidth = it.width
+                        }
+                        .height(48.dp)
+                        .selectable(
+                            selected = active, interactionSource = source, indication = null,
+                            role = Role.RadioButton
+                        ) {
+                            if (!active) {
+                                if (allowHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onChange(index == 1)
+                            }
+                        }
+                        .semantics {
+                            stateDescription =
+                                if (active) "selected, ${index + 1} of 2"
+                                else "not selected, ${index + 1} of 2"
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        word,
+                        color = (if (active) L.text else L.muted)
+                            .copy(alpha = if (pressed) 0.7f else 1f),
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
+                        maxLines = 1,
+                        onTextLayout = { textHeight = it.size.height }
+                    )
+                }
+            }
+        }
+        Box(
+            Modifier.offset { IntOffset(xPx, underlineTop) }
+                .width(with(density) { widthPx.toDp() })
+                .height(2.dp)
+                .clip(RoundedCornerShape(1.dp))
+                .background(L.text)
+        )
+    }
+}
+
+/**
+ * Home TODAY: one card instead of two banners. Safe today is the hero and Balance is
+ * the supporting line. Without a cap (or with the daily card off) Balance takes over.
+ */
+@Composable
+fun TodayHeroCard(
+    limit: TodayLimit, net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean,
+    adjusted: Boolean, showSafe: Boolean, showCapLink: Boolean,
+    onModeChange: (Boolean) -> Unit, onOpenBudgets: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val shape = RoundedCornerShape(22.dp)
+    Column(
+        modifier.fillMaxWidth().clip(shape).background(L.surface)
+            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(20.dp)
+    ) {
+        if (showSafe) {
+            SafeTodayBlock(limit, adjusted, parens, onModeChange)
+            Spacer(Modifier.height(18.dp))
+            Hairline()
+            Spacer(Modifier.height(18.dp))
+        }
+        BalanceBlock(net, moneyIn, moneyOut, parens, hero = !showSafe)
+        if (showCapLink) {
+            Spacer(Modifier.height(18.dp))
+            Hairline()
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onOpenBudgets),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Text("Set a daily cap in Budgets ›", color = L.muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SafeTodayBlock(
+    limit: TodayLimit, adjusted: Boolean, parens: Boolean, onModeChange: (Boolean) -> Unit
+) {
+    // At large font scales the words drop below the label instead of fighting for the row.
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
+        if (sideBySide) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Cap("Safe today", color = L.text)
+                Spacer(Modifier.weight(1f))
+                ModeSwitch(adjusted, onModeChange)
+            }
+        } else {
+            Column(Modifier.fillMaxWidth()) {
+                Cap("Safe today", color = L.text)
+                Spacer(Modifier.height(2.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    ModeSwitch(adjusted, onModeChange)
+                }
+            }
+        }
+    }
+    Spacer(Modifier.height(14.dp))
+    val over = limit.left < -0.004
+    val days = limit.daysLeft
+    val dayWord = if (days == 1) "day" else "days"
+    val modeName = if (adjusted) "Actual" else "Plan"
+    val warn = L.warn
+    val heroText = if (over) "−" + magnitudeAmount(-limit.left) else magnitudeAmount(limit.left)
+    val settle = with(LocalDensity.current) { 4.dp.roundToPx() }
+    val spoken = if (over) {
+        "Over by ${inr(-limit.left)} today, $days $dayWord left"
+    } else {
+        "Safe today, ${inr(limit.left)}, $modeName mode, $days $dayWord left, " +
+            "${inr(limit.leftForDays)} left for those days"
+    }
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics {
+        contentDescription = spoken
+        liveRegion = LiveRegionMode.Polite
+    }) {
+        AnimatedContent(
+            targetState = heroText,
+            transitionSpec = {
+                (fadeIn(tween(220)) + slideInVertically(tween(220)) { settle })
+                    .togetherWith(fadeOut(tween(140)))
+            },
+            label = "safeHero"
+        ) { text -> HeroAmount(text, L.text) }
+        Spacer(Modifier.height(6.dp))
+        if (over) {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = warn)) {
+                        append("Over by ${inr(-limit.left)} today")
+                    }
+                    append(" · ")
+                    append("$days $dayWord left")
+                },
+                color = L.muted, fontSize = 13.sp, fontFeatureSettings = "tnum"
+            )
+        } else {
+            Text("$days $dayWord left", color = L.muted, fontSize = 13.sp,
+                fontFeatureSettings = "tnum")
+        }
+    }
+}
+
+@Composable
+private fun BalanceBlock(
+    net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean, hero: Boolean
+) {
+    Column(Modifier.fillMaxWidth().clearAndSetSemantics {
+        contentDescription = "Balance, ${spokenMoney(net)}, ${inr(moneyIn)} in, ${inr(moneyOut)} out"
+    }) {
+        Cap("Balance", color = L.text)
+        Spacer(Modifier.height(6.dp))
+        if (hero) HeroAmount(heroMoney(net, parens), L.text)
+        else Num(heroMoney(net, parens), size = 20.sp, color = L.text)
+        Spacer(Modifier.height(6.dp))
+        Text(
+            "+${inr(moneyIn)} in  ·  −${inr(moneyOut)} out",
+            color = L.muted, fontSize = 12.sp, fontFeatureSettings = "tnum"
+        )
+    }
+}
+
+@Composable
+private fun HeroAmount(text: String, color: Color) {
+    val fontScale = LocalDensity.current.fontScale
+    val base = when {
+        text.length <= 11 -> 40f
+        text.length <= 14 -> 34f
+        else -> 28f
+    }
+    // 200% font scale still tops out around 56 sp on screen.
+    val size = minOf(base, 56f / fontScale).sp
+    Text(
+        text, color = color, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis,
+        style = TextStyle(
+            fontSize = size, fontWeight = FontWeight.Light,
+            letterSpacing = (size.value * -0.02f).sp, fontFeatureSettings = "tnum"
+        )
+    )
+}
+
+/** ₹ amount compacted at one crore, so a huge number never pushes the card wide. */
+private fun magnitudeAmount(v: Double): String {
+    if (v < 10_000_000.0) return inr(v)
+    val scaled = String.format(Locale.ENGLISH, "%.1f", v / 10_000_000.0).removeSuffix(".0")
+    return "₹$scaled Cr"
+}
+
+private fun heroMoney(v: Double, parens: Boolean): String = when {
+    v < -0.004 && parens -> "(${magnitudeAmount(-v)})"
+    v < -0.004 -> "−${magnitudeAmount(-v)}"
+    else -> magnitudeAmount(v)
+}
+
+private fun spokenMoney(v: Double): String =
+    if (v < -0.004) "minus ${inr(-v)}" else inr(v)
 
 @Composable
 fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {

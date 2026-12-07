@@ -2,7 +2,7 @@ package com.mtracker.app
 
 import kotlin.math.max
 
-/** Pure cap maths shared by Budgets and the ledger's Safe today strip. */
+/** Pure cap maths shared by Budgets and the ledger's Safe today card. */
 object BudgetMath {
     /** Fixed daily share before any overspend is considered. */
     fun even(cap: Double, daysInMonth: Int): Double =
@@ -20,7 +20,7 @@ object BudgetMath {
  * The honest "safe to spend today" number.
  *
  * A head with its own daily cap uses it; otherwise the monthly cap is spread across the month
- * (Even) or across the days left after earlier spend (Adjusted). Spending is only counted for
+ * (Plan) or across the days left after earlier spend (Actual). Spending is only counted for
  * heads that actually have a cap, so a big uncapped purchase cannot silently eat the allowance.
  * Monthly-only heads are excluded because they are not daily habits.
  */
