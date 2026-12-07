@@ -210,7 +210,6 @@ fun LedgerScreen(
                     )
                 }
             }
-            Hairline()
         }
         if (period == "TODAY" && offset == 0 && !isSearch && pending.isNotEmpty()) {
             item(key = "ph") { Cap("Unlogged payments · ${pending.size}", Modifier.padding(24.dp, 16.dp, 24.dp, 4.dp), color = L.red) }
@@ -246,7 +245,12 @@ fun LedgerScreen(
             groups.forEach { (date, list) ->
                 // The date and balance already sit in the header for a single day; only repeat
                 // the band when a search spans several days.
-                if (isSearch || groups.size > 1) item(key = "h$date") { DayHeaderRow(date, netByDate[date] ?: 0.0, paren) }
+                if (isSearch || groups.size > 1) {
+                    item(key = "h$date") { DayHeaderRow(date, netByDate[date] ?: 0.0, paren) }
+                } else {
+                    // Keep the grouped card clear of the section divider so rows never look glued to it.
+                    item(key = "sp$date") { Spacer(Modifier.height(12.dp)) }
+                }
                 item(key = "g$date") {
                     DayEntriesPanel(list, names, people, tripNames,
                         onOpen = { vm.edit(it) }, onDelete = onDelete)
@@ -430,54 +434,46 @@ fun NetHero(label: String, net: Double, out: Double, inc: Double, parens: Boolea
 @Composable
 fun SafeStrip(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {
     val over = limit.left < 0
-    val monthCap = limit.monthCap
-    val pace = when {
-        monthCap <= 0.0 -> "Add a monthly cap to see how the month is pacing."
-        limit.projected <= monthCap -> "On pace for ${inr(limit.projected)} · ${inr(monthCap - limit.projected)} under the monthly cap"
-        else -> "${inr(limit.projected - monthCap)} over the monthly pace at this rate"
-    }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(L.surface)
             .border(1.dp, if (over) L.red.copy(alpha = 0.5f) else L.border, RoundedCornerShape(16.dp))
             .padding(16.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Cap("Safe today", color = L.text)
-                // Essential rule stays in view; the long explanation does not need an info dot.
-                Text(
-                    if (adjusted) "Unspent caps move to the days left." else "A fixed share of each monthly cap.",
-                    color = L.muted, fontSize = 12.sp
-                )
-            }
-            Spacer(Modifier.width(8.dp))
+            Cap("Safe today", color = L.text)
+            Spacer(Modifier.width(2.dp))
+            InfoTip(
+                "What you can still spend today without breaking your caps. " +
+                    "Adjusted carries unspent days forward."
+            )
+            Spacer(Modifier.weight(1f))
             DailyModeToggle(adjusted, onModeChange)
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 inr(limit.left), color = if (over) L.red else L.green,
-                fontSize = 26.sp, fontWeight = FontWeight.Light
+                fontSize = 28.sp, fontWeight = FontWeight.Light
             )
             Spacer(Modifier.width(6.dp))
             Text(
                 if (over) "over today" else "left today",
-                color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 3.dp)
+                color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)
             )
             Spacer(Modifier.weight(1f))
-            Text("${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left", color = L.muted, fontSize = 12.sp,
-                modifier = Modifier.padding(bottom = 3.dp))
+            Text(
+                "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
+                color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)
+            )
         }
         Spacer(Modifier.height(10.dp))
         ThinProgress(limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 6.dp,
             fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.55f))
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(7.dp))
         Text(
             "${inr(limit.spentToday)} of ${inr(limit.allowance)} used",
-            color = L.muted, fontSize = 12.sp
+            color = L.muted, fontSize = 11.sp
         )
-        Spacer(Modifier.height(3.dp))
-        Text(pace, color = if (monthCap > 0.0 && limit.projected > monthCap) L.red else L.muted, fontSize = 11.sp)
     }
 }
 
