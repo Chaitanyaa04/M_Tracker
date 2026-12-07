@@ -43,6 +43,10 @@ interface LedgerDao {
 
     @Insert suspend fun insertChange(h: ChangeHistory)
 
+    /** Keeps only the newest [keep] audit rows, so the table cannot grow without bound. */
+    @Query("DELETE FROM change_history WHERE id NOT IN (SELECT id FROM change_history ORDER BY changedAt DESC, id DESC LIMIT :keep)")
+    suspend fun pruneHistory(keep: Int): Int
+
     @Query("SELECT * FROM accounts ORDER BY id")
     fun accounts(): Flow<List<Account>>
 

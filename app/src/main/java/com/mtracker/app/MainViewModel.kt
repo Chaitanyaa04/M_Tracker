@@ -193,7 +193,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         materialize()
         viewModelScope.launch {
             repo.clearPendingExtras()   // old builds cached notification text; new prompts never do
-            repo.pruneRecycleBin()      // recycle bin only; normal ledger history is never auto-removed
+            repo.pruneRecycleBin()      // recycle bin only; the ledger itself is never auto-removed
+            repo.pruneHistory()         // cap the audit trail so a backup always restores
+            BackupManager.pruneSafetyCopies(getApplication<Application>()) // plaintext pre-restore copies expire
             if (!prefs.defaultHeadsSeededV6.value) {
                 repo.seedDefaultHeads()
                 prefs.setDefaultHeadsSeededV6(true)

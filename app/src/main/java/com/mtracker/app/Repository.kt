@@ -10,6 +10,13 @@ import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.math.floor
 
+/**
+ * Newest audit rows kept on device. Change history is append-only during normal use, so it
+ * needs a hard cap: an unbounded table eventually produces a backup that this app refuses
+ * to restore. 20k rows is years of editing for a single ledger.
+ */
+const val HISTORY_KEEP = 20_000
+
 class Repository(private val db: AppDatabase) {
     private val d = db.dao()
     val txns = d.transactions()
@@ -208,6 +215,9 @@ class Repository(private val db: AppDatabase) {
         }
         ids.size
     }
+
+    /** Caps the audit trail so a long-lived ledger can always produce a restorable backup. */
+    suspend fun pruneHistory(): Int = db.withTransaction { d.pruneHistory(HISTORY_KEEP) }
 
     /** Manual empty-bin action after an explicit warning. Never touches live transactions. */
     suspend fun deleteAllDeletedForever(): Int = db.withTransaction {

@@ -68,13 +68,22 @@ private data class ParsedBackup(
 object BackupManager {
     private const val KDF_ALG = "PBKDF2WithHmacSHA256"
     private const val KDF_ITER = 210_000
+    // A stored iteration count is honoured inside this band, so a future cost increase can
+    // still read older files without letting an untrusted backup request an absurd work factor.
+    private const val MIN_KDF_ITER = 100_000
+    private const val MAX_KDF_ITER = 1_000_000
     private const val MIN_EPOCH_MS = 0L
     private const val MAX_EPOCH_MS = 4_102_444_800_000L // 2100-01-01 UTC
     private const val MAX_ACCOUNTS = 500
     private const val MAX_TXNS = 50_000
     private const val MAX_PERSONS = 5_000
     private const val MAX_OTHER = 2_000
-    private const val MAX_HISTORY = 50_000
+    // Generous ceiling: history is pruned to HISTORY_KEEP on device, so this only bounds
+    // older or hand-edited files instead of rejecting a legitimate backup.
+    private const val MAX_HISTORY = 200_000
+    private const val SAFETY_KEEP = 3
+    private const val SAFETY_KEEP_DAYS = 7
+    private const val DAY_MS = 24L * 60L * 60L * 1000L
 
     private val TXN_TYPES = setOf("EXPENSE", "INCOME", "TRANSFER", "PERSON_OUT", "PERSON_IN", "PERSON_ADJ")
     private val REC_TYPES = setOf("EXPENSE", "INCOME", "TRANSFER")
@@ -123,12 +132,16 @@ object BackupManager {
         require(o.optString("app") in listOf("Arthak", "M_Tracker") && o.optBoolean("encrypted", false)) {
             "Not an encrypted Arthak backup."
         }
-        // Always use our own KDF cost; never trust an iteration count from an untrusted backup.
+        // Use the cost recorded in the envelope (clamped) so raising KDF_ITER later never
+        // makes older backups unreadable, while an untrusted file cannot pick an absurd cost.
+        val kdf = o.optString("kdf", KDF_ALG)
+        require(kdf == KDF_ALG) { "Unsupported backup encryption." }
+        val iter = o.optInt("iter", KDF_ITER).let { if (it in MIN_KDF_ITER..MAX_KDF_ITER) it else KDF_ITER }
         val salt = Base64.decode(o.getString("salt"), Base64.NO_WRAP)
         val iv = Base64.decode(o.getString("iv"), Base64.NO_WRAP)
         val ct = Base64.decode(o.getString("ct"), Base64.NO_WRAP)
         require(salt.size >= 16 && iv.size == 12 && ct.size >= 16) { "Corrupted encrypted backup." }
-        val key = deriveKey(passphrase, salt, KDF_ITER)
+        val key = deriveKey(passphrase, salt, iter)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
         return String(cipher.doFinal(ct), Charsets.UTF_8)
@@ -609,6 +622,7 @@ object BackupManager {
             b.dayMarks.forEach { d.insertMark(it) }
             b.deleted.forEach { d.insertDeletedTxn(it) }
             b.history.forEach { d.insertChange(it) }
+            d.pruneHistory(HISTORY_KEEP)
             b.groups.forEach { d.insertGroup(it) }
             b.groupMembers.forEach { d.insertGroupMember(it) }
             b.groupDebts.forEach { d.insertGroupDebt(it) }
@@ -622,7 +636,8 @@ object BackupManager {
     /**
      * App-private snapshot taken before every restore. It does not depend on a folder or
      * passphrase, so a restore can never replace data without leaving a recovery path.
-     * Only the newest three snapshots are kept, and only files with our prefix are pruned.
+     * The snapshot is plaintext, so it expires: the newest [SAFETY_KEEP] copies are kept for
+     * at most [SAFETY_KEEP_DAYS] days, and anything older is deleted.
      */
     suspend fun makeSafetyCopy(c: Context): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -630,12 +645,27 @@ object BackupManager {
             val stamp = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss").format(LocalDateTime.now())
             val file = File(dir, "before_restore_${stamp}_${System.currentTimeMillis() % 1000}.json")
             file.writeText(toJson(AppDatabase.get(c), c), Charsets.UTF_8)
-            val snapshots = dir.listFiles().orEmpty()
-                .filter { it.isFile && it.name.startsWith("before_restore_") && it.name.endsWith(".json") }
-                .sortedByDescending { it.lastModified() }
-            snapshots.drop(3).forEach { it.delete() }
+            runCatching { pruneSafetyCopiesNow(dir) } // cleanup must never block a restore
             true
         }.getOrDefault(false)
+    }
+
+    /** Deletes expired or surplus plaintext pre-restore snapshots. Returns the number removed. */
+    suspend fun pruneSafetyCopies(c: Context): Int = withContext(Dispatchers.IO) {
+        runCatching { pruneSafetyCopiesNow(File(c.filesDir, "restore-safety")) }.getOrDefault(0)
+    }
+
+    private fun pruneSafetyCopiesNow(dir: File): Int {
+        if (!dir.isDirectory) return 0
+        val cutoff = System.currentTimeMillis() - SAFETY_KEEP_DAYS * DAY_MS
+        val snapshots = dir.listFiles().orEmpty()
+            .filter { it.isFile && it.name.startsWith("before_restore_") && it.name.endsWith(".json") }
+            .sortedByDescending { it.lastModified() }
+        var removed = 0
+        snapshots.forEachIndexed { index, f ->
+            if ((index >= SAFETY_KEEP || f.lastModified() < cutoff) && f.delete()) removed++
+        }
+        return removed
     }
 
     enum class BackupStatus { OK, NO_FOLDER, NO_PASSPHRASE, FAILED }

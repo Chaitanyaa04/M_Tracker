@@ -1142,6 +1142,12 @@ private fun DataPage(vm: MainViewModel, onMsg: (String) -> Unit, onConfirm: (Str
             SheetSection("Passphrase", "You need it to restore on another phone.") {
                 Field("Passphrase", pass1, { pass1 = it; err = "" }, secret = true)
                 Field("Confirm passphrase", pass2, { pass2 = it; err = "" }, secret = true)
+                if (hasPass) {
+                    Text(
+                        "Only new backups use this passphrase. Files already in your folder stay locked with the old one.",
+                        color = L.red, fontSize = 11.sp, lineHeight = 16.sp
+                    )
+                }
                 if (err.isNotEmpty()) Text(err, color = L.red, fontSize = 12.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
