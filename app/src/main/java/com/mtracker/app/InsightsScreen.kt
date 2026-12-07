@@ -85,11 +85,13 @@ private fun rangeText(from: Long, to: Long): String =
 private fun dayCount(from: Long, to: Long): Long =
     if (from <= 0L) 0L else ((to - from) / 86_400_000L).coerceAtLeast(0L)
 
-/** Cash-flow labels: the date comes first, then a dot and Today / Yesterday / This week. */
-private val CASH_DAY_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private val CASH_DAY_YEAR_FMT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
+/** Cash-flow labels: weekday + date first, then a dot and Today / Yesterday / This week. */
+private val CASH_DAY_FMT = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
+private val CASH_DAY_YEAR_FMT = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
 private val CASH_MONTH_SHORT_FMT = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
 private val CASH_MONTH_FMT = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
+private val WEEKDAY_FMT = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+private val WEEKDAY_DATE_FMT = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
 private fun cashDay(d: LocalDate, withYear: Boolean = false): String =
     (if (withYear) CASH_DAY_YEAR_FMT else CASH_DAY_FMT).format(d)
@@ -103,11 +105,24 @@ private fun cashDayLabel(d: LocalDate, today: LocalDate): String {
     }
 }
 
-/** "20 Nov – 27 Nov · This week": the end is the next Monday, so the span is unambiguous. */
+/** Weekday + date for any stored millisecond timestamp. */
+private fun cashDayFromMillis(ms: Long): String {
+    val d = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+    return cashDay(d, d.year != LocalDate.now().year)
+}
+
+private val CASH_WEEK_DAY_FMT = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
+private val CASH_WEEK_DAY_MONTH_FMT = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
+private val CASH_WEEK_FULL_FMT = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
+
+/** "Mon 20 – Sun 26 Nov · This week": weekday names, inclusive end, no wasted year. */
 private fun cashWeekLabel(start: LocalDate, endExclusive: LocalDate, today: LocalDate): String {
-    val range = if (start.year != endExclusive.year)
-        "${cashDay(start, true)} – ${cashDay(endExclusive, true)}"
-    else "${cashDay(start)} – ${cashDay(endExclusive)}"
+    val last = endExclusive.minusDays(1)
+    val range = when {
+        start.year != last.year -> "${CASH_WEEK_FULL_FMT.format(start)} – ${CASH_WEEK_FULL_FMT.format(last)}"
+        start.month != last.month -> "${CASH_WEEK_DAY_MONTH_FMT.format(start)} – ${CASH_WEEK_DAY_MONTH_FMT.format(last)}"
+        else -> "${CASH_WEEK_DAY_FMT.format(start)} – ${CASH_WEEK_DAY_MONTH_FMT.format(last)}"
+    }
     val thisMonday = today.with(DayOfWeek.MONDAY)
     return when (start) {
         thisMonday -> "$range · This week"
@@ -543,7 +558,7 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).clickable { onHead(dayMillis(start), dayMillis(end.plusDays(1))) }) {
                 Cap("Weekly rhythm · tap for details", color = L.text)
-                Text(cashWeekLabel(start, end.plusDays(1), today) + " · Mon–Sun", color = L.muted, fontSize = 12.sp)
+                Text(cashWeekLabel(start, end.plusDays(1), today), color = L.muted, fontSize = 12.sp)
             }
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous week", tint = L.muted, modifier = Modifier.size(20.dp).tactile { onOffset(offset - 1) })
             Spacer(Modifier.width(10.dp))
@@ -553,13 +568,13 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
         Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             days.forEach { d ->
                 val v = by[d] ?: 0.0
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH).format(d)) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), WEEKDAY_DATE_FMT.format(d)) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                     Box(Modifier.fillMaxWidth().height((72 * (v / maxV)).dp.coerceAtLeast(if (v > 0) 4.dp else 0.dp)).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(if (v > 0) L.accent else L.border.copy(alpha = 0.45f)))
                 }
             }
         }
         Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { days.forEach { Text(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH).format(it).take(1), Modifier.weight(1f), color = L.muted, fontSize = 11.sp, textAlign = TextAlign.Center) } }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { days.forEach { Text(WEEKDAY_FMT.format(it), Modifier.weight(1f), color = L.muted, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 1) } }
         Spacer(Modifier.height(8.dp))
         Text("${inrS(total)} this week · Monday to Sunday, tap a bar for that day", color = L.muted, fontSize = 12.sp)
     }
@@ -639,7 +654,7 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
                             withStyle(SpanStyle(color = L.muted)) { append(" · ${parts[1]}") }
                         }
                     },
-                    color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f)
+                    color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1
                 )
                 Num(inrS(row.net), size = 14.sp, color = if (row.net >= 0) L.green else L.red)
                 Icon(Icons.Rounded.ChevronRight, null, tint = L.muted, modifier = Modifier.padding(start = 4.dp).size(16.dp))
@@ -999,7 +1014,7 @@ private fun DailyAverageDetail(items: List<Txn>, from: Long, to: Long) {
     Column(Modifier.padding(bottom = 12.dp)) {
         Text("Average ${inrS(total / active)} across $active active day${if (active == 1) "" else "s"} in ${rangeText(from, to)}.", color = L.muted, fontSize = 12.sp)
         Spacer(Modifier.height(8.dp))
-        days.take(5).forEach { (d, v) -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(shortDate(d), color = L.text, fontSize = 13.sp, modifier = Modifier.weight(1f)); Num(inrS(v), size = 13.sp, color = L.red) } }
+        days.take(5).forEach { (d, v) -> Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) { Text(cashDayFromMillis(d), color = L.text, fontSize = 13.sp, modifier = Modifier.weight(1f)); Num(inrS(v), size = 13.sp, color = L.red) } }
         Hairline(Modifier.padding(top = 8.dp))
     }
 }
@@ -1033,7 +1048,7 @@ private fun txnTitle(t: Txn, names: Map<Long, String>, people: Map<Long, String>
 }
 
 private fun txnSub(t: Txn, title: String, names: Map<Long, String>): String = buildList {
-    add(shortDate(t.date))
+    add(cashDayFromMillis(t.date))
     if (t.type != "TRANSFER" && t.category.isNotBlank() && t.category != title) add(t.category)
     names[t.accountId]?.let { add(it) }
     if (t.excludeFromBudget) add("Adjustment")
@@ -1056,12 +1071,13 @@ private fun PeriodLine(
             Spacer(Modifier.height(2.dp))
             Text(sub, color = L.muted, fontSize = 11.sp, maxLines = 1)
         }
-        if (action != null) {
-            Spacer(Modifier.width(2.dp))
-            action()
-        }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(8.dp))
         Num(inrS(amount), size = 14.sp, color = when { t.type == "INCOME" -> L.green; t.type == "EXPENSE" -> L.red; else -> L.muted })
+        if (action != null) {
+            Spacer(Modifier.width(4.dp))
+            // Fixed trailing slot so the eye never drifts with the amount width.
+            Box(Modifier.width(32.dp), contentAlignment = Alignment.Center) { action() }
+        }
     }
     Hairline()
 }

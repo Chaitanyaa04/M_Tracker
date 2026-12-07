@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -134,14 +136,14 @@ fun BudgetRow(
                 Text(title, color = L.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 Num(inr(spent) + (if (cap != null) " / " + inr(cap) else ""), size = 13.sp, color = if (over) L.red else L.text)
             }
-            Spacer(Modifier.height(10.dp))
-            Box(Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)).background(L.border)) {
+            Spacer(Modifier.height(9.dp))
+            Box(Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)).background(L.border.copy(alpha = 0.45f))) {
                 if (cap != null && cap > 0) Box(
-                    Modifier.fillMaxWidth(min(1.0, spent / cap).toFloat()).fillMaxHeight().clip(RoundedCornerShape(6.dp))
+                    Modifier.fillMaxWidth(min(1.0, spent / cap).toFloat()).fillMaxHeight().clip(RoundedCornerShape(3.dp))
                         .background(if (over) L.red else L.accent)
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(7.dp))
             val note = when {
                 cap == null -> "No cap · tap to set"
                 over -> "Exceeded by " + inr(spent - cap)
@@ -180,64 +182,75 @@ fun BudgetHero(
             Spacer(Modifier.height(8.dp))
         }
         OverallBudgetCard(title, spent, cap, detail, monthDetail, modifier = Modifier)
-        Hairline(Modifier.padding(top = 10.dp))
     }
 }
 
-/** Derived totals get their own tinted card: it is a result, not another editable cap. */
+/** Derived totals get their own card: a result, not another editable cap. */
 @Composable
 fun OverallBudgetCard(
     title: String, spent: Double, cap: Double?,
     detail: String, monthDetail: String? = null, modifier: Modifier = Modifier
 ) {
     val over = cap != null && spent > cap
-    val shape = RoundedCornerShape(16.dp)
+    val accent = if (over) L.red else L.accent
+    val shape = RoundedCornerShape(22.dp)
     Column(
         modifier.fillMaxWidth().clip(shape)
-            .background(if (over) L.red.copy(alpha = 0.12f) else L.accent.copy(alpha = 0.12f))
-            .border(1.dp, if (over) L.red.copy(alpha = 0.55f) else L.accent.copy(alpha = 0.5f), shape).padding(20.dp)
+            .background(Brush.verticalGradient(listOf(L.surface, lerp(L.surface, L.bg, 0.38f))))
+            .border(1.dp, if (over) L.red.copy(alpha = 0.45f) else L.border.copy(alpha = 0.8f), shape)
+            .padding(18.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(36.dp).clip(RoundedCornerShape(11.dp))
-                    .background(if (over) L.red.copy(alpha = 0.22f) else L.accent.copy(alpha = 0.22f)),
+                Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(accent.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center
-            ) { Icon(if (over) Icons.Rounded.Warning else Icons.Rounded.Savings, null,
-                tint = if (over) L.red else L.accent, modifier = Modifier.size(20.dp)) }
-            Spacer(Modifier.width(12.dp))
+            ) {
+                Icon(
+                    if (over) Icons.Rounded.Warning else Icons.Rounded.Savings, null,
+                    tint = accent, modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, color = L.text, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                Text(detail, color = L.muted, fontSize = 12.sp, maxLines = 1)
+                Text(title, color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(detail, color = L.muted, fontSize = 11.sp, maxLines = 1)
             }
         }
         Spacer(Modifier.height(14.dp))
-        Num(
-            inr(spent) + if (cap != null) " / " + inr(cap) else "",
-            size = 22.sp, weight = FontWeight.Light, color = if (over) L.red else L.text
-        )
-        Spacer(Modifier.height(12.dp))
-        Box(
-            Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp))
-                .background(L.accent.copy(alpha = 0.18f))
-        ) {
-            if (cap != null && cap > 0) Box(
-                Modifier.fillMaxWidth(min(1.0, spent / cap).toFloat()).fillMaxHeight().clip(RoundedCornerShape(6.dp))
-                    .background(if (over) L.red else L.accent)
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                inr(spent), color = if (over) L.red else L.text,
+                fontSize = 30.sp, fontWeight = FontWeight.Light
             )
+            if (cap != null) {
+                Spacer(Modifier.width(7.dp))
+                Text(
+                    "of ${inr(cap)}", color = L.muted, fontSize = 12.sp,
+                    modifier = Modifier.padding(bottom = 5.dp)
+                )
+            }
         }
+        Spacer(Modifier.height(11.dp))
+        ThinProgress(
+            spent, cap?.coerceAtLeast(0.0001) ?: 0.0001, height = 6.dp,
+            fill = accent, track = L.border.copy(alpha = 0.45f)
+        )
         Spacer(Modifier.height(8.dp))
         val note = when {
             cap == null -> "Add head caps to build this total"
             over -> "Exceeded by " + inr(spent - cap)
             else -> inr(cap - spent) + " left"
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (over) Icon(Icons.Rounded.Warning, contentDescription = "Over limit", tint = L.red, modifier = Modifier.size(16.dp))
-            Num(note, size = 12.sp, color = if (over) L.red else L.muted)
-        }
-        if (monthDetail != null) {
-            Spacer(Modifier.height(2.dp))
-            Num(monthDetail, size = 12.sp, color = L.muted)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (over) Icon(
+                    Icons.Rounded.Warning, contentDescription = "Over limit",
+                    tint = L.red, modifier = Modifier.size(14.dp)
+                )
+                Text(note, color = if (over) L.red else L.muted, fontSize = 11.sp)
+            }
+            if (monthDetail != null) Text(monthDetail, color = L.muted, fontSize = 11.sp, maxLines = 1)
         }
     }
 }
@@ -401,68 +414,8 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
  */
 @Composable
 fun DailyLimitCard(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {
-    val over = limit.left < 0
-    val pace = when {
-        limit.monthCap <= 0.0 -> "Daily caps still count, even without a monthly cap."
-        limit.projected <= limit.monthCap ->
-            "On pace for ${inr(limit.projected)} · ${inr(limit.monthCap - limit.projected)} under the monthly cap"
-        else -> "${inr(limit.projected - limit.monthCap)} over the monthly pace at this rate"
-    }
-    Column(Modifier.fillMaxWidth().background(L.bg).padding(start = 24.dp, end = 24.dp, top = 10.dp, bottom = 10.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Cap("Daily limit", color = L.text)
-                // The rule stays visible: the number should never feel unexplained.
-                Text(
-                    if (adjusted) "Unspent caps move to the days left." else "A fixed share of each monthly cap.",
-                    color = L.muted, fontSize = 12.sp
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            DailyModeToggle(adjusted, onModeChange)
-        }
-        Spacer(Modifier.height(12.dp))
-        val shape = RoundedCornerShape(18.dp)
-        Column(
-            Modifier.fillMaxWidth().clip(shape).background(L.surface)
-                .border(1.dp, if (over) L.red.copy(alpha = 0.5f) else L.border, shape).padding(18.dp)
-        ) {
-            Row(verticalAlignment = Alignment.Bottom) {
-                Text(
-                    inr(limit.left), color = if (over) L.red else L.green,
-                    fontSize = 34.sp, fontWeight = FontWeight.Light
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (over) "over today" else "left today", color = L.muted, fontSize = 12.sp,
-                    modifier = Modifier.padding(bottom = 5.dp)
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left", color = L.muted,
-                    fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp)
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            ThinProgress(
-                limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 7.dp,
-                fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.5f)
-            )
-            Spacer(Modifier.height(9.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${inr(limit.spentToday)} of ${inr(limit.allowance)} used",
-                    color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
-                )
-                if (limit.monthCap > 0.0) {
-                    Text("${inr(limit.monthSpent)} of ${inr(limit.monthCap)} this month", color = L.muted, fontSize = 11.sp)
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            Text(pace, color = if (limit.monthCap > 0.0 && limit.projected > limit.monthCap) L.red else L.muted, fontSize = 11.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        Hairline()
+    Column(Modifier.fillMaxWidth().background(L.bg).padding(horizontal = 24.dp, vertical = 10.dp)) {
+        AllowanceCard("Daily limit", limit, adjusted, onModeChange)
     }
 }
 

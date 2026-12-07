@@ -28,6 +28,8 @@ data class TodayLimit(
     val allowance: Double,
     val spentToday: Double,
     val left: Double,
+    /** What the current allowance covers across all remaining days, including today. */
+    val leftForDays: Double,
     val monthSpent: Double,
     val monthCap: Double,
     val projected: Double,
@@ -66,6 +68,7 @@ fun todayLimit(
     val projected = if (monthCap > 0.0) monthSpent / daysElapsed * daysInMonth else 0.0
     return TodayLimit(
         allowance = allowance, spentToday = spentToday, left = allowance - spentToday,
+        leftForDays = allowance * daysLeft - spentToday,
         monthSpent = monthSpent, monthCap = monthCap, projected = projected,
         daysLeft = daysLeft, daysElapsed = daysElapsed, hasCap = capHeads.isNotEmpty()
     )

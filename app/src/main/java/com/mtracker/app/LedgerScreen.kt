@@ -44,6 +44,10 @@ fun shortDate(ms: Long): String {
     return d.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
 }
 
+fun weekdayShort(ms: Long): String =
+    Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
+        .format(DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH))
+
 fun dayLabel(ms: Long): String {
     val d = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
     val t = LocalDate.now()
@@ -54,10 +58,12 @@ fun dayLabel(ms: Long): String {
     }
 }
 
-/** Adds the actual date beside Today / Yesterday, and stays short elsewhere. */
+/** Adds the weekday and the actual date beside Today / Yesterday, and stays short elsewhere. */
 fun dayHeading(ms: Long): String {
     val label = dayLabel(ms)
-    return if (label == "Today" || label == "Yesterday") "$label · ${shortDate(ms)}" else label
+    val weekday = weekdayShort(ms)
+    return if (label == "Today" || label == "Yesterday") "$label · $weekday, ${shortDate(ms)}"
+    else "$weekday, $label"
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
@@ -147,22 +153,18 @@ fun LedgerScreen(
                     if (period == "MONTH") Row(verticalAlignment = Alignment.CenterVertically) {
                         Cap("‹", Modifier.clickable { if (selectedDay != 0L) selectedDay = 0L else offset-- }
                             .padding(end = 10.dp, top = 8.dp, bottom = 8.dp), color = L.text)
-                        if (selectedDay != 0L) Cap(shortDate(selectedDay), color = L.text) else {
+                        if (selectedDay != 0L) Cap("${weekdayShort(selectedDay)}, ${shortDate(selectedDay)}", color = L.text) else {
                             Cap(monthName, color = L.muted)
                             if (offset < 0) Cap("›", Modifier.clickable { offset++ }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp), color = L.text)
                         }
                     } else Cap(dayHeading(todayStart), color = L.text)
                     Spacer(Modifier.weight(1f))
-                    val seg = RoundedCornerShape(11.dp)
-                    Row(Modifier.clip(seg).background(L.bg).border(1.dp, L.border, seg)) {
-                        listOf("TODAY" to "Today", "MONTH" to "Month").forEach { (k, label) ->
-                            val on = period == k
-                            Box(Modifier.clip(seg).background(if (on) L.accent else Color.Transparent)
-                                .clickable { period = k; selectedDay = 0L }.padding(horizontal = 10.dp, vertical = 5.dp)) {
-                                Text(label, color = if (on) L.onAccent else L.muted, fontSize = 11.sp, fontWeight = if (on) FontWeight.Medium else FontWeight.Normal)
-                            }
-                        }
-                    }
+                    SegmentedChoice(
+                        labels = listOf("Today", "Month"),
+                        selected = if (period == "MONTH") 1 else 0,
+                        onSelect = { period = if (it == 1) "MONTH" else "TODAY"; selectedDay = 0L },
+                        compact = true
+                    )
                     Spacer(Modifier.width(10.dp))
                     Icon(
                         if (searching) Icons.Rounded.Close else Icons.Rounded.Search,
@@ -433,48 +435,7 @@ fun NetHero(label: String, net: Double, out: Double, inc: Double, parens: Boolea
 
 @Composable
 fun SafeStrip(limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit) {
-    val over = limit.left < 0
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(L.surface)
-            .border(1.dp, if (over) L.red.copy(alpha = 0.5f) else L.border, RoundedCornerShape(16.dp))
-            .padding(16.dp)
-    ) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Cap("Safe today", color = L.text)
-            Spacer(Modifier.width(2.dp))
-            InfoTip(
-                "What you can still spend today without breaking your caps. " +
-                    "Adjusted carries unspent days forward."
-            )
-            Spacer(Modifier.weight(1f))
-            DailyModeToggle(adjusted, onModeChange)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(
-                inr(limit.left), color = if (over) L.red else L.green,
-                fontSize = 28.sp, fontWeight = FontWeight.Light
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                if (over) "over today" else "left today",
-                color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
-                color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)
-            )
-        }
-        Spacer(Modifier.height(10.dp))
-        ThinProgress(limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 6.dp,
-            fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.55f))
-        Spacer(Modifier.height(7.dp))
-        Text(
-            "${inr(limit.spentToday)} of ${inr(limit.allowance)} used",
-            color = L.muted, fontSize = 11.sp
-        )
-    }
+    AllowanceCard("Safe today", limit, adjusted, onModeChange)
 }
 
 @Composable
@@ -508,6 +469,7 @@ fun DaySummaryRow(
     val main = shortDate(date)
     val label = dayLabel(date)
     val isToday = label == "Today"
+    val weekday = weekdayShort(date)
     val dayNumber = Instant.ofEpochMilli(date).atZone(ZoneId.systemDefault()).toLocalDate().dayOfMonth.toString()
     val shape = RoundedCornerShape(14.dp)
     Row(
@@ -543,11 +505,21 @@ fun DaySummaryRow(
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Text(
+                    when {
+                        isToday -> "Today"
+                        label == "Yesterday" -> "Yesterday"
+                        else -> "$weekday, $main"
+                    },
+                    color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1
+                )
                 if (isToday) Cap("TODAY", color = L.accent)
             }
-            Text(if (label == main) "$count entries" else "$main · $count entries",
-                color = L.muted, fontSize = 11.sp, maxLines = 1)
+            Text(
+                if (isToday || label == "Yesterday") "$weekday · $main · $count entries"
+                else if (count == 1) "1 entry" else "$count entries",
+                color = L.muted, fontSize = 11.sp, maxLines = 1
+            )
         }
         Column(horizontalAlignment = Alignment.End) {
             Num(balanceText(net, parens), size = 14.sp, color = balanceColor(net))
