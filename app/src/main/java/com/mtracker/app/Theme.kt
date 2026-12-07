@@ -56,6 +56,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -63,7 +64,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.semantics.selectableGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -706,11 +707,12 @@ private fun SafeTodayBlock(
                     append(" · ")
                     append("$days $dayWord left")
                 },
-                color = L.muted, fontSize = 13.sp, fontFeatureSettings = "tnum"
+                color = L.muted, fontSize = 13.sp,
+                style = TextStyle(fontFeatureSettings = "tnum")
             )
         } else {
             Text("$days $dayWord left", color = L.muted, fontSize = 13.sp,
-                fontFeatureSettings = "tnum")
+                style = TextStyle(fontFeatureSettings = "tnum"))
         }
     }
 }
@@ -729,7 +731,8 @@ private fun BalanceBlock(
         Spacer(Modifier.height(6.dp))
         Text(
             "+${inr(moneyIn)} in  ·  −${inr(moneyOut)} out",
-            color = L.muted, fontSize = 12.sp, fontFeatureSettings = "tnum"
+            color = L.muted, fontSize = 12.sp,
+            style = TextStyle(fontFeatureSettings = "tnum")
         )
     }
 }

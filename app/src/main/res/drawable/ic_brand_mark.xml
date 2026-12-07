@@ -1,23 +1,26 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="68" android:viewportHeight="68">
-    <!-- Tight crop of the approved A / rupee mark for in-app use and the splash screen. -->
+    android:width="68dp" android:height="68dp"
+    android:viewportWidth="68" android:viewportHeight="68">
+    <!--
+      In-app crop of the approved A / rupee mark. The whole mark, round caps included,
+      sits between 3 and 65 on both axes so nothing touches the viewport edge, and the
+      hierarchy is carried by alpha alone because BrandMark tints it with the theme text
+      colour. A copied shadow stroke would collapse into the same colour as the A and read
+      as a doubled, fuzzy edge at 22 dp, so the crop stays single weight.
+    -->
     <path
-        android:pathData="M4,66 C16,46 28,22 36,10 C42,3 50,7 50,18 L50,66"
-        android:strokeColor="#33000000" android:strokeWidth="8"
+        android:pathData="M9.19,61.32 C20.22,42.95 31.24,20.9 38.59,9.87 C44.11,3.44 51.46,7.12 51.46,17.22 L51.46,61.32"
+        android:strokeColor="#FFFFFF" android:strokeWidth="7.35"
         android:strokeLineCap="round" android:strokeLineJoin="round" />
     <path
-        android:pathData="M4,64 C16,44 28,20 36,8 C42,1 50,5 50,16 L50,64"
-        android:strokeColor="#FFFFFF" android:strokeWidth="8"
-        android:strokeLineCap="round" android:strokeLineJoin="round" />
-    <path
-        android:pathData="M22,26 H60"
-        android:strokeColor="#B3FFFFFF" android:strokeWidth="3.6"
+        android:pathData="M25.73,26.41 H60.64"
+        android:strokeColor="#8CFFFFFF" android:strokeWidth="3.31"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M17,37 H60"
-        android:strokeColor="#E6FFFFFF" android:strokeWidth="4"
+        android:pathData="M21.14,36.52 H60.64"
+        android:strokeColor="#D1FFFFFF" android:strokeWidth="3.68"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M33.6,8 A2.4,2.4 0 1,0 38.4,8 A2.4,2.4 0 1,0 33.6,8 Z"
+        android:pathData="M36.38,9.87 A2.21,2.21 0 1,0 40.8,9.87 A2.21,2.21 0 1,0 36.38,9.87 Z"
         android:fillColor="#FFFFFF" />
 </vector>

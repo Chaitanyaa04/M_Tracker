@@ -1,23 +1,24 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
     <!-- Themed icons keep the hierarchy with alpha, not different colours. -->
     <path
-        android:pathData="M22.8,85.6 C37.1,61.2 48.9,35.9 61.6,25.7 C69.2,19.8 75.1,24.5 75.1,35.4 L75.1,85.6"
-        android:strokeColor="#33FFFFFF" android:strokeWidth="8.9"
+        android:pathData="M34.85,75.19 C44.3,59.06 52.1,42.34 60.49,35.6 C65.52,31.7 69.42,34.8 69.42,42.01 L69.42,75.19"
+        android:strokeColor="#33FFFFFF" android:strokeWidth="5.88"
         android:strokeLineCap="round" android:strokeLineJoin="round" />
     <path
-        android:pathData="M22.8,83.5 C37.1,59.1 48.9,33.8 61.6,23.6 C69.2,17.7 75.1,22.4 75.1,33.3 L75.1,83.5"
-        android:strokeColor="#FFFFFF" android:strokeWidth="8"
+        android:pathData="M34.85,73.8 C44.3,57.67 52.1,40.95 60.49,34.21 C65.52,30.31 69.42,33.42 69.42,40.62 L69.42,73.8"
+        android:strokeColor="#FFFFFF" android:strokeWidth="5.29"
         android:strokeLineCap="round" android:strokeLineJoin="round" />
     <path
-        android:pathData="M45.1,43.5 H83.1"
-        android:strokeColor="#99FFFFFF" android:strokeWidth="3.8"
+        android:pathData="M49.59,47.36 H74.7"
+        android:strokeColor="#99FFFFFF" android:strokeWidth="2.51"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M39.7,55.3 H83.1"
-        android:strokeColor="#D9FFFFFF" android:strokeWidth="4.2"
+        android:pathData="M46.02,55.16 H74.7"
+        android:strokeColor="#D9FFFFFF" android:strokeWidth="2.78"
         android:strokeLineCap="round" />
     <path
-        android:pathData="M59.3,23.6 A2.3,2.3 0 1,0 63.9,23.6 A2.3,2.3 0 1,0 59.3,23.6 Z"
+        android:pathData="M58.97,34.21 A1.52,1.52 0 1,0 62.01,34.21 A1.52,1.52 0 1,0 58.97,34.21 Z"
         android:fillColor="#FFFFFF" />
 </vector>

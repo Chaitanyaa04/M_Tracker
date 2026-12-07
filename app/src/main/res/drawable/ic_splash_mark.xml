@@ -1,0 +1,29 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!--
+      Splash icon. The launch screen masks its icon to the centre two thirds of the
+      drawable, so this is the launcher mark at launcher scale (ink diameter 63 of 108,
+      well inside that circle) rather than the tight in-app crop, which would lose its
+      corners on the splash mask.
+    -->
+    <path
+        android:pathData="M34.85,75.19 C44.3,59.06 52.1,42.34 60.49,35.6 C65.52,31.7 69.42,34.8 69.42,42.01 L69.42,75.19"
+        android:strokeColor="#343936" android:strokeWidth="5.88"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path
+        android:pathData="M34.85,73.8 C44.3,57.67 52.1,40.95 60.49,34.21 C65.52,30.31 69.42,33.42 69.42,40.62 L69.42,73.8"
+        android:strokeColor="#EDEFEC" android:strokeWidth="5.29"
+        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path
+        android:pathData="M49.59,47.36 H74.7"
+        android:strokeColor="#9AA09C" android:strokeWidth="2.51"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M46.02,55.16 H74.7"
+        android:strokeColor="#C7CDC8" android:strokeWidth="2.78"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M58.97,34.21 A1.52,1.52 0 1,0 62.01,34.21 A1.52,1.52 0 1,0 58.97,34.21 Z"
+        android:fillColor="#EDEFEC" />
+</vector>
