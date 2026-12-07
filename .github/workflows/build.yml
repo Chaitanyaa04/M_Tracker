@@ -24,6 +24,9 @@ jobs:
       # bump both the SHA and the comment together when updating.
       - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11 # v4.1.1
 
+      # Rejects a modified gradle-wrapper.jar before it can run.
+      - uses: gradle/actions/wrapper-validation@cc4fc85e6b35bafd578d5ffbc76a5518407e1af0 # v4.2.1
+
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with: { distribution: temurin, java-version: 17 }
 
@@ -124,8 +127,15 @@ jobs:
           test -n "$APKSIGNER"
           "$APKSIGNER" verify --verbose --print-certs "dist/Arthak-${VERSION_NAME}.apk"
 
+      - name: Write SHA-256 checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
-        with: { name: Arthak-apk, path: dist/*.apk, if-no-files-found: error }
+        with: { name: Arthak-apk, path: dist/*, if-no-files-found: error }
 
       - name: Publish GitHub Release
         # Dev pushes are prereleases; only v* tags are marked latest for public users.
@@ -136,7 +146,9 @@ jobs:
           name: Arthak ${{ steps.ver.outputs.name }}
           prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
           make_latest: ${{ startsWith(github.ref, 'refs/tags/v') }}
-          files: dist/*.apk
+          files: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           generate_release_notes: true
 
       # Public, login-free download: github.io serves the same APK with no GitHub sign-in.
@@ -160,7 +172,8 @@ jobs:
             git rm -rf . >/dev/null 2>&1 || true
           fi
           cp "$GITHUB_WORKSPACE/dist/Arthak-latest.apk" Arthak-latest.apk
-          git add Arthak-latest.apk
+          cp "$GITHUB_WORKSPACE/dist/SHA256SUMS.txt" SHA256SUMS.txt
+          git add -f Arthak-latest.apk SHA256SUMS.txt
           if git diff --cached --quiet; then
             echo "Public download already up to date."
           else

@@ -5,6 +5,12 @@
 *.pem
 *.key
 *.base64
+*.apk
+*.aab
+keystore.properties
+.env
+.env.*
+*.log
 local.properties
 build/
 app/build/
