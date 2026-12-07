@@ -58,13 +58,8 @@ fun dayLabel(ms: Long): String {
     }
 }
 
-/** Adds the weekday and the actual date beside Today / Yesterday, and stays short elsewhere. */
-fun dayHeading(ms: Long): String {
-    val label = dayLabel(ms)
-    val weekday = weekdayShort(ms)
-    return if (label == "Today" || label == "Yesterday") "$label · $weekday, ${shortDate(ms)}"
-    else "$weekday, $label"
-}
+/** Date first, then the weekday after a middle dot: "20 Nov · Mon" / "Today · Mon". */
+fun dayHeading(ms: Long): String = "${dayLabel(ms)} · ${weekdayShort(ms)}"
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -153,7 +148,7 @@ fun LedgerScreen(
                     if (period == "MONTH") Row(verticalAlignment = Alignment.CenterVertically) {
                         Cap("‹", Modifier.clickable { if (selectedDay != 0L) selectedDay = 0L else offset-- }
                             .padding(end = 10.dp, top = 8.dp, bottom = 8.dp), color = L.text)
-                        if (selectedDay != 0L) Cap("${weekdayShort(selectedDay)}, ${shortDate(selectedDay)}", color = L.text) else {
+                        if (selectedDay != 0L) Cap("${shortDate(selectedDay)} · ${weekdayShort(selectedDay)}", color = L.text) else {
                             Cap(monthName, color = L.muted)
                             if (offset < 0) Cap("›", Modifier.clickable { offset++ }.padding(start = 10.dp, top = 8.dp, bottom = 8.dp), color = L.text)
                         }
@@ -485,8 +480,8 @@ fun DaySummaryRow(
                 1.dp,
                 when {
                     expanded -> L.accent.copy(alpha = 0.45f)
-                    isToday -> L.accent.copy(alpha = 0.30f)
-                    else -> L.border.copy(alpha = 0.45f)
+                    isToday -> L.accent.copy(alpha = 0.45f)
+                    else -> L.border.copy(alpha = 0.9f)
                 },
                 shape
             )
@@ -509,21 +504,20 @@ fun DaySummaryRow(
                     when {
                         isToday -> "Today"
                         label == "Yesterday" -> "Yesterday"
-                        else -> "$weekday, $main"
+                        else -> "$main · $weekday"
                     },
                     color = L.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1
                 )
                 if (isToday) Cap("TODAY", color = L.accent)
             }
+            val countText = if (count == 1) "1 entry" else "$count entries"
             Text(
-                if (isToday || label == "Yesterday") "$weekday · $main · $count entries"
-                else if (count == 1) "1 entry" else "$count entries",
+                if (isToday || label == "Yesterday") "$main · $weekday · $countText" else countText,
                 color = L.muted, fontSize = 11.sp, maxLines = 1
             )
         }
         Column(horizontalAlignment = Alignment.End) {
             Num(balanceText(net, parens), size = 14.sp, color = balanceColor(net))
-            Cap(if (count == 1) "1 entry" else "$count entries", color = L.muted)
         }
         Spacer(Modifier.width(8.dp))
         Box(

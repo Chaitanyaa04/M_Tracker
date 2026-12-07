@@ -85,37 +85,23 @@ private fun rangeText(from: Long, to: Long): String =
 private fun dayCount(from: Long, to: Long): Long =
     if (from <= 0L) 0L else ((to - from) / 86_400_000L).coerceAtLeast(0L)
 
-/** Cash-flow labels: weekday + date first, then a dot and Today / Yesterday / This week. */
-private val CASH_DAY_FMT = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
-private val CASH_DAY_YEAR_FMT = DateTimeFormatter.ofPattern("EEE, d MMM yyyy", Locale.ENGLISH)
-private val CASH_MONTH_SHORT_FMT = DateTimeFormatter.ofPattern("MMM", Locale.ENGLISH)
+/**
+ * Day heads read date first, then the weekday after a middle dot:
+ * "20 Nov · Mon", "Today · Mon". Week heads carry dates only, no weekday.
+ */
 private val CASH_MONTH_FMT = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 private val WEEKDAY_FMT = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
-private val WEEKDAY_DATE_FMT = DateTimeFormatter.ofPattern("EEE, d MMM", Locale.ENGLISH)
 
-private fun cashDay(d: LocalDate, withYear: Boolean = false): String =
-    (if (withYear) CASH_DAY_YEAR_FMT else CASH_DAY_FMT).format(d)
+private fun cashDayLabel(d: LocalDate): String = dayHeading(dayMillis(d))
 
-private fun cashDayLabel(d: LocalDate, today: LocalDate): String {
-    val date = cashDay(d, d.year != today.year)
-    return when (d) {
-        today -> "$date · Today"
-        today.minusDays(1) -> "$date · Yesterday"
-        else -> date
-    }
-}
+/** Day head for any stored millisecond timestamp. */
+private fun cashDayFromMillis(ms: Long): String = dayHeading(ms)
 
-/** Weekday + date for any stored millisecond timestamp. */
-private fun cashDayFromMillis(ms: Long): String {
-    val d = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate()
-    return cashDay(d, d.year != LocalDate.now().year)
-}
+private val CASH_WEEK_DAY_FMT = DateTimeFormatter.ofPattern("d", Locale.ENGLISH)
+private val CASH_WEEK_DAY_MONTH_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+private val CASH_WEEK_FULL_FMT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
 
-private val CASH_WEEK_DAY_FMT = DateTimeFormatter.ofPattern("EEE d", Locale.ENGLISH)
-private val CASH_WEEK_DAY_MONTH_FMT = DateTimeFormatter.ofPattern("EEE d MMM", Locale.ENGLISH)
-private val CASH_WEEK_FULL_FMT = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
-
-/** "Mon 20 – Sun 26 Nov · This week": weekday names, inclusive end, no wasted year. */
+/** "20 - 26 Nov · This week": dates only, inclusive end, no wasted year. */
 private fun cashWeekLabel(start: LocalDate, endExclusive: LocalDate, today: LocalDate): String {
     val last = endExclusive.minusDays(1)
     val range = when {
@@ -568,7 +554,7 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
         Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             days.forEach { d ->
                 val v = by[d] ?: 0.0
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), WEEKDAY_DATE_FMT.format(d)) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), dayHeading(dayMillis(d))) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
                     Box(Modifier.fillMaxWidth().height((72 * (v / maxV)).dp.coerceAtLeast(if (v > 0) 4.dp else 0.dp)).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(if (v > 0) L.accent else L.border.copy(alpha = 0.45f)))
                 }
             }
@@ -628,7 +614,7 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
             }
             else -> (0..6).map { ago ->
                 val d = now.minusDays(ago.toLong())
-                build(cashDayLabel(d, now), dayMillis(d), dayMillis(d.plusDays(1)))
+                build(cashDayLabel(d), dayMillis(d), dayMillis(d.plusDays(1)))
             }
         }
     }

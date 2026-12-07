@@ -201,6 +201,11 @@ fun BrandMark(size: Dp = 22.dp, modifier: Modifier = Modifier) {
 fun Hairline(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.border))
 
+/** Stronger than a row hairline so a day boundary never disappears into the background. */
+@Composable
+fun DayDivider(modifier: Modifier = Modifier) =
+    Box(modifier.fillMaxWidth().height(1.dp).background(L.muted.copy(alpha = 0.45f)))
+
 /**
  * The one day band used above every transaction list in the app: a quiet full-width row with
  * the date on the left (Today / Yesterday when relevant) and the day's net on the right.
@@ -221,7 +226,7 @@ fun DayHeaderRow(
         Spacer(Modifier.weight(1f))
         if (net != 0.0) Num(balanceText(net, paren), size = 11.sp, color = balanceColor(net))
     }
-    Hairline()
+    DayDivider()
 }
 
 /** Springy press feedback, so every tap feels physical. */
