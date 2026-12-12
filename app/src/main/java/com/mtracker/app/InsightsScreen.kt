@@ -104,8 +104,9 @@ private fun cashDayLabel(d: LocalDate): String {
     }
 }
 
-/** Day head for any stored millisecond timestamp. */
-private fun cashDayFromMillis(ms: Long): String = dayHeading(ms)
+/** Day head for any stored millisecond timestamp: the same three-part shape as the flow rows. */
+private fun cashDayFromMillis(ms: Long): String =
+    cashDayLabel(Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).toLocalDate())
 
 /** Always "20 Nov – 26 Nov", then the relative word when it is true. One column, no drift. */
 private fun cashWeekLabel(start: LocalDate, endExclusive: LocalDate, today: LocalDate): String {
@@ -641,7 +642,6 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
                 onSelect = { onMode(when (it) { 1 -> FLOW_WEEK; 2 -> FLOW_MONTH; else -> FLOW_DAY }) }
             )
         }
-        Hairline()
         rows.forEach { row ->
             // No progress bar here: the amount and the drill-down tell the story, and a bar
             // scaled against the period's own maximum was more noise than signal.

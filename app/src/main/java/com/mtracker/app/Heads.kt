@@ -305,7 +305,7 @@ fun QuickStrip(
                 Chip(quickTileLabel(t), selected = false, onClick = { onPick(t) }, onLongClick = { onHold(t) })
             }
         }
-        PinnedMore(onManage, height = 38.dp)
+        PinnedMore(onManage, height = 34.dp)
     }
 }
 
@@ -496,14 +496,16 @@ fun HeadsSheet(
                             Text("${quickForKind.size} of $QUICK_TILE_LIMIT", color = L.muted, fontSize = 11.sp)
                         }
                     }
+                    Spacer(Modifier.height(2.dp))
+                    Text("Tap to record · hold to tweak", color = L.muted, fontSize = 11.sp)
                     Spacer(Modifier.height(6.dp))
                     if (quickForKind.isEmpty()) {
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                "Your everyday entries, one tap each",
+                                "Nothing saved yet",
                                 color = L.muted, fontSize = 12.sp, modifier = Modifier.weight(1f)
                             )
-                            PinnedMore(onManageQuick, height = 38.dp)
+                            PinnedMore(onManageQuick, height = 34.dp)
                         }
                     } else QuickStrip(quickForKind, onQuickAdd, onManageQuick, onQuickHold)
                 }
