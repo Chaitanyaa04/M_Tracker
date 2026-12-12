@@ -197,6 +197,13 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val busiest = byDate.maxByOrNull { it.value }
     val active = byDate.size.coerceAtLeast(1)
     val avg = total / active
+    // A short daily-spend shape, ending on the last day of the chosen period.
+    val spark = remember(ex, hi) {
+        if (hi <= 0L) emptyList() else {
+            val end = Instant.ofEpochMilli(hi - 86_400_000L).atZone(ZoneId.systemDefault()).toLocalDate()
+            (13 downTo 0).map { back -> byDate[dayMillis(end.minusDays(back.toLong()))] ?: 0.0 }
+        }
+    }
     val prev = previousRange(range, cFrom, cTo, now)
     val prevSpend = prev?.let { (pLo, pHi) -> visibleTxns.filter { isSpendTxn(it) && inRange(it.date, pLo, pHi) }.sumOf { it.myAmount } } ?: 0.0
     val hasPrev = prev != null && prevSpend > 0.0
@@ -247,7 +254,26 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     InfoTip("Excludes balance adjustments, budget-excluded rows and anything you keep out of Insights.")
                 }
                 Spacer(Modifier.height(8.dp))
-                Num(inr(total), size = 48.sp, weight = FontWeight.Light)
+                Row(verticalAlignment = Alignment.Bottom) {
+                    Num(inr(total), size = 48.sp, weight = FontWeight.Light)
+                    if (hasPrev) {
+                        Spacer(Modifier.width(10.dp))
+                        DeltaPill(chg, up, Modifier.padding(bottom = 7.dp))
+                    }
+                }
+                if (spark.size > 1) {
+                    Spacer(Modifier.height(12.dp))
+                    Sparkline(
+                        spark, Modifier.fillMaxWidth().height(40.dp),
+                        L.accent.copy(alpha = 0.62f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    "${inr(avg)} a day · $active active day${if (active == 1) "" else "s"}",
+                    color = L.muted, fontSize = 12.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
             }
         }
         sections.forEach { section ->
@@ -517,6 +543,23 @@ private fun InsightCard(
             Text(note, color = L.muted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(date, color = L.muted.copy(alpha = 0.65f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+    }
+}
+
+@Composable
+private fun DeltaPill(change: Double, up: Boolean, modifier: Modifier = Modifier) {
+    val pct = abs(change).toInt()
+    val tone = if (up) L.red else L.green
+    val arrow = if (up) "↑" else "↓"
+    Row(
+        modifier.clip(RoundedCornerShape(50)).background(tone.copy(alpha = 0.12f))
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            "$arrow $pct% vs last period", color = tone, fontSize = 11.sp,
+            fontWeight = FontWeight.Medium, maxLines = 1
+        )
     }
 }
 

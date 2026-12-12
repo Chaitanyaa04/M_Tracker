@@ -22,6 +22,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,6 +43,8 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
 import kotlin.math.abs
+
+private const val MISC_RELATION = "Miscellaneous"
 
 private fun balanceText(b: Double) = when {
     b > 0.004 -> "owes you ${inr(b)}"
@@ -143,6 +147,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     var adding by remember { mutableStateOf(false) }
     var editingPerson by remember { mutableStateOf(false) }
     var rare by remember { mutableStateOf(false) }
+    var miscOpen by remember { mutableStateOf(false) }
     var groupEditor by remember { mutableStateOf(false) }
     var groupError by remember { mutableStateOf("") }
     var openGroupId by remember { mutableLongStateOf(0L) }
@@ -156,6 +161,10 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
     val openByGroup = remember(groupDebts) { groupDebts.filter { !it.settled }.groupBy { it.groupId } }
     val membersByGroup = remember(groupMembers) { groupMembers.groupingBy { it.groupId }.eachCount() }
     val person = people.firstOrNull { it.id == openId }
+    // A rare person keeps the same relation field, but the grid folds them into one tile.
+    val miscPeople = people.filter { it.relation.trim().equals(MISC_RELATION, ignoreCase = true) }
+    val mainPeople = people.filterNot { it.relation.trim().equals(MISC_RELATION, ignoreCase = true) }
+    val miscNet = miscPeople.sumOf { bal[it.id] ?: 0.0 }
 
     if (person == null) {
         val toGet = bal.values.filter { it > 0 }.sum()
@@ -207,7 +216,7 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                 Text("Split a bill, lend money, or buy something for a friend. Add someone to start.",
                     color = L.muted, fontSize = 13.sp, lineHeight = 20.sp, modifier = Modifier.padding(8.dp, 4.dp, 8.dp, 12.dp))
             }
-            items(people, key = { it.id }) { p ->
+            items(mainPeople, key = { it.id }) { p ->
                 val b = bal[p.id] ?: 0.0
                 Column(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
@@ -221,6 +230,27 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
                     Spacer(Modifier.height(4.dp))
                     val tone = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted
                     Num(m(shortBalance(b)), size = 12.sp, color = tone)
+                }
+            }
+            if (miscPeople.isNotEmpty()) item(key = "misc") {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(L.surface)
+                        .border(1.dp, L.border, RoundedCornerShape(20.dp))
+                        .clickable { miscOpen = true }.padding(12.dp, 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(
+                        Modifier.size(50.dp).clip(CircleShape).background(L.bg)
+                            .border(1.dp, L.border, CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) { Icon(Icons.Rounded.MoreHoriz, null, tint = L.muted, modifier = Modifier.size(26.dp)) }
+                    Spacer(Modifier.height(12.dp))
+                    Text(MISC_RELATION, color = L.text, fontSize = 15.sp, maxLines = 1)
+                    Spacer(Modifier.height(4.dp))
+                    val tone = if (miscNet > 0.004) L.green else if (miscNet < -0.004) L.red else L.muted
+                    Num(m(shortBalance(miscNet)), size = 12.sp, color = tone)
+                    Spacer(Modifier.height(2.dp))
+                    Text("${miscPeople.size} people", color = L.muted, fontSize = 11.sp, maxLines = 1)
                 }
             }
             item(span = { GridItemSpan(maxLineSpan) }) {
@@ -345,6 +375,42 @@ fun PeopleView(vm: MainViewModel, modifier: Modifier = Modifier) {
         { vm.savePerson(it); editingPerson = false },
         { deletePersonId = person.id; openId = 0; editingPerson = false }
     )
+
+    if (miscOpen) AppSheet(onDismiss = { miscOpen = false }, heightFraction = 0.62f) {
+        SheetHeader(
+            MISC_RELATION, "${miscPeople.size} ${if (miscPeople.size == 1) "person" else "people"} kept out of the main grid",
+            { miscOpen = false }
+        )
+        SheetSection("People", "Tap someone to open their page.") {
+            if (miscPeople.isEmpty()) {
+                Text("No one here yet.", color = L.muted, fontSize = 13.sp)
+            }
+            miscPeople.forEachIndexed { i, p ->
+                val b = bal[p.id] ?: 0.0
+                val tone = if (b > 0.004) L.green else if (b < -0.004) L.red else L.muted
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                        .clickable { miscOpen = false; openId = p.id }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Avatar(p.name, p.photoUri, 38)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(p.name, color = L.text, fontSize = 15.sp, maxLines = 1)
+                        Text(
+                            "${m(shortBalance(b))} · ${p.relation}",
+                            color = L.muted, fontSize = 11.sp, maxLines = 1
+                        )
+                    }
+                }
+                if (i < miscPeople.lastIndex) Hairline(Modifier.padding(start = 50.dp))
+            }
+        }
+        Text(
+            "Mark someone as $MISC_RELATION from their Edit sheet to move them here.",
+            color = L.muted, fontSize = 12.sp, lineHeight = 18.sp
+        )
+    }
 
     if (deletePersonId != 0L) {
         val target = people.firstOrNull { it.id == deletePersonId }
@@ -519,7 +585,11 @@ fun PersonDialog(person: Person?, canRemove: Boolean, onDismiss: () -> Unit, onS
             Field("Name", name, { name = it.take(100) })
             Cap("Relation", color = L.text)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Family", "Friend", "Colleague", "Other").forEach { r -> Chip(r, relation == r) { relation = if (relation == r) "" else r } }
+                listOf("Family", "Friend", "Colleague", "Other", MISC_RELATION).forEach { r ->
+                    Chip(r, relation.trim().equals(r, ignoreCase = true)) {
+                        relation = if (relation.trim().equals(r, ignoreCase = true)) "" else r
+                    }
+                }
             }
             Field("Phone (optional)", phone, { phone = it.filter { c -> c.isDigit() || c == '+' || c == ' ' }.take(16) }, kb = KeyboardType.Phone)
             Field("Note (optional)", note, { note = it })

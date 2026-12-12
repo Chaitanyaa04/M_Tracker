@@ -244,27 +244,33 @@ fun DayDivider(modifier: Modifier = Modifier) =
     Box(modifier.fillMaxWidth().height(1.dp).background(L.muted.copy(alpha = 0.45f)))
 
 /**
- * The one day band used above every transaction list in the app: a quiet full-width row with
- * the date on the left (Today / Yesterday when relevant) and the day's net on the right.
+ * The one day band used above every transaction list in the app. It reads as a divider, not a
+ * strip glued to the rows: air above, an inset hairline, then the caps date and the day's net.
  */
 @Composable
 fun DayHeaderRow(
     dateMs: Long, net: Double = 0.0, paren: Boolean = false,
     pad: androidx.compose.ui.unit.Dp = 24.dp, modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier.fillMaxWidth().background(L.surface.copy(alpha = 0.55f))
-            .padding(horizontal = pad, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            dayHeading(dateMs), color = L.text, fontSize = 11.sp,
-            fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp
+    Column(modifier.fillMaxWidth()) {
+        Spacer(Modifier.height(14.dp))
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = pad)
+                .height(1.dp).background(L.border.copy(alpha = 0.7f))
         )
-        Spacer(Modifier.weight(1f))
-        if (net != 0.0) Num(balanceText(net, paren), size = 11.sp, color = balanceColor(net))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = pad, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                dayHeading(dateMs).uppercase(), color = L.muted, fontSize = 10.sp,
+                fontWeight = FontWeight.Medium, letterSpacing = 1.1.sp
+            )
+            Spacer(Modifier.weight(1f))
+            if (net != 0.0) Num(balanceText(net, paren), size = 11.sp, color = balanceColor(net))
+        }
+        Spacer(Modifier.height(2.dp))
     }
-    DayDivider()
 }
 
 /** Springy press feedback, so every tap feels physical. */
@@ -529,8 +535,8 @@ fun UnderlineTabs(
 }
 
 /**
- * A main section head: full-width, a faint surface tint and a hairline, so it separates
- * without shouting. The trailing slot holds a view switch when the section has one.
+ * A main section head: a short accent tick, an uppercase tracked kicker on plain background and
+ * a hairline. It separates the page without a tint that blends into the cards below.
  */
 @Composable
 fun SectionBand(
@@ -539,16 +545,26 @@ fun SectionBand(
 ) {
     Column(modifier.fillMaxWidth()) {
         Row(
-            Modifier.fillMaxWidth().background(L.surface.copy(alpha = 0.55f))
-                .padding(horizontal = 24.dp, vertical = if (detail == null) 10.dp else 8.dp),
+            Modifier.fillMaxWidth().padding(
+                start = 24.dp, end = 24.dp, top = 18.dp,
+                bottom = if (detail == null) 10.dp else 9.dp
+            ),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            Box(
+                Modifier.width(2.dp).height(14.dp)
+                    .clip(RoundedCornerShape(1.dp)).background(L.accent)
+            )
+            Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    label, color = L.text, fontSize = 12.sp, fontWeight = FontWeight.Medium,
-                    letterSpacing = 0.5.sp
+                    label.uppercase(), color = L.text, fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium, letterSpacing = 1.3.sp
                 )
-                if (detail != null) Text(detail, color = L.muted, fontSize = 11.sp, maxLines = 1)
+                if (detail != null) {
+                    Spacer(Modifier.height(1.dp))
+                    Text(detail, color = L.muted, fontSize = 11.sp, maxLines = 1)
+                }
             }
             if (trailing != null) {
                 Spacer(Modifier.width(10.dp))
@@ -622,14 +638,21 @@ fun AllowanceCard(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            ModeSwitch(adjusted, onModeChange)
+            ModeSwitch(adjusted, onModeChange, compact = true)
         }
         Spacer(Modifier.height(14.dp))
         if (!limit.hasCap) {
             Text(
-                "Add a head cap in Budgets to see your daily limit.",
-                color = L.muted, fontSize = 12.sp
+                "No daily cap", color = L.muted, fontSize = 30.sp,
+                fontWeight = FontWeight.Light, maxLines = 1
             )
+            Spacer(Modifier.height(11.dp))
+            ThinProgress(
+                0.0, 1.0, height = 6.dp,
+                fill = accent, track = L.border.copy(alpha = 0.45f)
+            )
+            Spacer(Modifier.height(8.dp))
+            Text("Add a head cap in Budgets to start", color = L.muted, fontSize = 11.sp)
         } else {
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(
@@ -643,29 +666,24 @@ fun AllowanceCard(
                     color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp)
                 )
             }
-            Spacer(Modifier.height(4.dp))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
-                    color = L.muted, fontSize = 11.sp
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    if (overToday) "Over by ${inr(kotlin.math.abs(limit.left))} today"
-                    else "${inr(limit.left)} safe today",
-                    color = if (overToday) L.red else L.muted, fontSize = 11.sp
-                )
-            }
             Spacer(Modifier.height(11.dp))
             ThinProgress(
                 limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 6.dp,
                 fill = if (overToday) L.red else accent, track = L.border.copy(alpha = 0.45f)
             )
             Spacer(Modifier.height(8.dp))
-            Text(
-                "${inr(limit.spentToday)} of ${inr(limit.allowance)} used today",
-                color = L.muted, fontSize = 11.sp
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (overToday) "Over by ${inr(kotlin.math.abs(limit.left))} today"
+                    else "${inr(limit.spentToday)} spent today",
+                    color = if (overToday) L.red else L.muted, fontSize = 11.sp, maxLines = 1
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
+                    color = L.muted, fontSize = 11.sp, maxLines = 1
+                )
+            }
         }
     }
 }
@@ -677,7 +695,10 @@ fun AllowanceCard(
  * slides between them. The touch target stays 48 dp tall while the visual stays small.
  */
 @Composable
-fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) {
+fun ModeSwitch(
+    adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
     val words = listOf("Plan", "Actual")
     val selected = if (adjusted) 1 else 0
     val density = LocalDensity.current
@@ -688,7 +709,9 @@ fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
     var secondWidth by remember { mutableIntStateOf(0) }
     var textHeight by remember { mutableIntStateOf(0) }
     val widths = listOf(firstWidth, secondWidth)
-    val gap = with(density) { 16.dp.roundToPx() }
+    val rowDp = if (compact) 26.dp else 48.dp
+    val textSize = if (compact) 11.sp else 13.sp
+    val gap = with(density) { (if (compact) 12.dp else 16.dp).roundToPx() }
 
     val xPx by animateIntAsState(
         if (selected == 0) 0 else widths[0] + gap,
@@ -698,12 +721,12 @@ fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
         widths.getOrElse(selected) { 0 },
         tween(220, easing = FastOutSlowInEasing), label = "modeUnderlineW"
     )
-    val rowHeight = with(density) { 48.dp.roundToPx() }
+    val rowHeight = with(density) { rowDp.roundToPx() }
     val underlineTop = (rowHeight - textHeight) / 2 + textHeight +
-        with(density) { 3.dp.roundToPx() }
+        with(density) { (if (compact) 2.dp else 3.dp).roundToPx() }
 
-    Box(modifier.height(48.dp).selectableGroup()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+    Box(modifier.height(rowDp).selectableGroup()) {
+        Row(horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 16.dp)) {
             words.forEachIndexed { index, word ->
                 val active = index == selected
                 val source = remember { MutableInteractionSource() }
@@ -713,7 +736,7 @@ fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
                         .onSizeChanged {
                             if (index == 0) firstWidth = it.width else secondWidth = it.width
                         }
-                        .height(48.dp)
+                        .height(rowDp)
                         .selectable(
                             selected = active, interactionSource = source, indication = null,
                             role = Role.RadioButton
@@ -734,7 +757,7 @@ fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
                         word,
                         color = (if (active) L.text else L.muted)
                             .copy(alpha = if (pressed) 0.7f else 1f),
-                        fontSize = 13.sp,
+                        fontSize = textSize,
                         fontWeight = if (active) FontWeight.Medium else FontWeight.Normal,
                         maxLines = 1,
                         onTextLayout = { textHeight = it.size.height }
@@ -763,23 +786,23 @@ fun TodayHeroCard(
     onModeChange: (Boolean) -> Unit, onOpenBudgets: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         modifier.fillMaxWidth().clip(shape).background(L.surface)
-            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(20.dp)
+            .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(16.dp)
     ) {
-        BalanceBlock(net, moneyIn, moneyOut, parens, hero = !showSafe)
+        BalanceBlock(net, moneyIn, moneyOut, parens)
         if (showSafe) {
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             Hairline()
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
             SafeTodayBlock(limit, adjusted, onModeChange)
         }
         if (showCapLink) {
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(14.dp))
             Hairline()
             Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onOpenBudgets),
+                Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(onClick = onOpenBudgets),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text("Set a daily cap in Budgets ›", color = L.muted, fontSize = 12.sp)
@@ -797,27 +820,48 @@ private fun SafeTodayBlock(
         val sideBySide = maxWidth >= 240.dp && LocalDensity.current.fontScale <= 1.35f
         if (sideBySide) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Cap("Safe today", color = L.text)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Safe today", color = L.text)
+                    InfoTip(
+                        "Only heads that have a cap count here.",
+                        points = listOf(
+                            "Plan spreads each cap evenly across the month.",
+                            "Actual re-spreads what is left over the days remaining.",
+                            "Uncapped heads never reduce this number."
+                        )
+                    )
+                }
                 Spacer(Modifier.weight(1f))
-                ModeSwitch(adjusted, onModeChange)
+                ModeSwitch(adjusted, onModeChange, compact = true)
             }
         } else {
             Column(Modifier.fillMaxWidth()) {
-                Cap("Safe today", color = L.text)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Cap("Safe today", color = L.text)
+                    InfoTip(
+                        "Only heads that have a cap count here.",
+                        points = listOf(
+                            "Plan spreads each cap evenly across the month.",
+                            "Actual re-spreads what is left over the days remaining.",
+                            "Uncapped heads never reduce this number."
+                        )
+                    )
+                }
                 Spacer(Modifier.height(2.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    ModeSwitch(adjusted, onModeChange)
+                    ModeSwitch(adjusted, onModeChange, compact = true)
                 }
             }
         }
     }
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(6.dp))
     val over = limit.left < -0.004
     val days = limit.daysLeft
     val dayWord = if (days == 1) "day" else "days"
     val modeName = if (adjusted) "Actual" else "Plan"
     val heroText = if (over) "−" + magnitudeAmount(-limit.left) else magnitudeAmount(limit.left)
     val settle = with(LocalDensity.current) { 4.dp.roundToPx() }
+    val tone = if (over) L.red else L.green
     val spoken = if (over) {
         "Over by ${inr(-limit.left)} today, $days $dayWord left"
     } else {
@@ -834,8 +878,8 @@ private fun SafeTodayBlock(
                     .togetherWith(fadeOut(tween(140)))
             },
             label = "safeHero"
-        ) { text -> HeroAmount(text, if (over) L.red else L.text, cap = 30f) }
-        Spacer(Modifier.height(5.dp))
+        ) { text -> Num(text, size = 22.sp, color = tone) }
+        Spacer(Modifier.height(4.dp))
         if (over) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
@@ -862,9 +906,9 @@ private fun SafeTodayBlock(
                 style = TextStyle(fontFeatureSettings = "tnum")
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
         ThinProgress(
-            limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 5.dp,
+            limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 4.dp,
             fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.45f)
         )
     }
@@ -872,16 +916,15 @@ private fun SafeTodayBlock(
 
 @Composable
 private fun BalanceBlock(
-    net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean, hero: Boolean
+    net: Double, moneyIn: Double, moneyOut: Double, parens: Boolean
 ) {
     Column(Modifier.fillMaxWidth().clearAndSetSemantics {
         contentDescription = "Balance, ${spokenMoney(net)}, ${inr(moneyIn)} in, ${inr(moneyOut)} out"
     }) {
         Cap("Balance", color = L.text)
-        Spacer(Modifier.height(6.dp))
-        if (hero) HeroAmount(heroMoney(net, parens), L.text)
-        else Num(heroMoney(net, parens), size = 22.sp, color = L.text)
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(5.dp))
+        HeroAmount(heroMoney(net, parens), balanceColor(net), cap = 30f)
+        Spacer(Modifier.height(5.dp))
         Text(
             "+${inr(moneyIn)} in  ·  −${inr(moneyOut)} out",
             color = L.muted, fontSize = 12.sp,
