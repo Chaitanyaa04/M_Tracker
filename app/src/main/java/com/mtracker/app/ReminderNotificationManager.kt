@@ -147,6 +147,14 @@ object ReminderNotifier {
                 .putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.PENDING, pid),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
+        // Swiping the notification away is the same decision as Ignore; without this the
+        // stored prompt would linger under "Unlogged payments" with no notification left.
+        val dismiss = PendingIntent.getBroadcast(
+            c, nid * 8 + 4,
+            Intent(c, NotificationActionReceiver::class.java).setAction(Extras.ACTION_DISMISS).setPackage(c.packageName)
+                .putExtra(Extras.NOTIF_ID, nid).putExtra(Extras.PENDING, pid),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val pub = NotificationCompat.Builder(c, CH)
             .setSmallIcon(R.drawable.ic_stat_rupee)
@@ -166,7 +174,8 @@ object ReminderNotifier {
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setPublicVersion(pub)
             .setAutoCancel(true).setOnlyAlertOnce(true)
-            .setTimeoutAfter(30 * 60_000L)   // it also stays in the app under "Unlogged payments"
+            .setTimeoutAfter(30 * 60_000L)   // the stored row waits until recorded or 24 h old
+            .setDeleteIntent(dismiss)
             .setContentIntent(draft("EXPENSE", 0))
 
         if (!appLocked) {

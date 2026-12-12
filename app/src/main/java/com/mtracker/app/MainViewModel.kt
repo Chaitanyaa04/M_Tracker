@@ -25,6 +25,9 @@ const val OVERALL = "__overall__"
 const val DAY_PREFIX = "D|"
 const val DAY_OVERALL = "D|__overall__"
 
+/** A payment prompt older than a day is stale noise, not an unlogged payment. */
+private const val PROMPT_TTL_MS = 24 * 60 * 60_000L
+
 fun startOfDay(ms: Long): Long {
     val z = ZoneId.systemDefault()
     return Instant.ofEpochMilli(ms).atZone(z).toLocalDate().atStartOfDay(z).toInstant().toEpochMilli()
@@ -193,6 +196,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         materialize()
         viewModelScope.launch {
             repo.clearPendingExtras()   // old builds cached notification text; new prompts never do
+            cancelPrompts(repo.expirePrompts(PROMPT_TTL_MS)) // stale prompts must not pile up
             repo.pruneRecycleBin()      // recycle bin only; the ledger itself is never auto-removed
             repo.pruneHistory()         // cap the audit trail so a backup always restores
             BackupManager.pruneSafetyCopies(getApplication<Application>()) // plaintext pre-restore copies expire
@@ -262,10 +266,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 toAccountId = null, tripId = 0, routeFrom = "", routeTo = "",
                 items = if (splitGroupId(t.items) == 0L) t.items else ""
             )
-            val id = repo.saveWithRepeat(copy, "NEVER", 0)
+            val saved = repo.saveWithRepeat(copy, "NEVER", 0)
+            cancelPrompts(saved.closedPrompts)
             headFirst.value = null
             draft.value = null
-            onDone("Recorded ${quickTitle(t)} · ${inr(t.amount)}", copy.copy(id = id))
+            onDone("Recorded ${quickTitle(t)} · ${inr(t.amount)}", copy.copy(id = saved.id))
         } finally {
             saving.set(false)
         }
@@ -318,8 +323,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun save(t: Txn, repeat: String, pendingId: Long) = viewModelScope.launch {
         if (!saving.compareAndSet(false, true)) return@launch
         try {
-            repo.saveWithRepeat(t, repeat, pendingId)
-            if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(pendingId))
+            val saved = repo.saveWithRepeat(t, repeat, pendingId)
+            cancelPrompts(saved.closedPrompts)
             draft.value = null
         } finally {
             saving.set(false)
@@ -330,12 +335,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long) = viewModelScope.launch {
         if (!saving.compareAndSet(false, true)) return@launch
         try {
-            repo.saveRows(rows, removeIds, repeat, pendingId)
-            if (pendingId != 0L) NotificationManagerCompat.from(getApplication<Application>()).cancel(pendingNotificationId(pendingId))
+            cancelPrompts(repo.saveRows(rows, removeIds, repeat, pendingId))
             draft.value = null
         } finally {
             saving.set(false)
         }
+    }
+
+    /** A closed prompt must not leave its notification behind. */
+    private fun cancelPrompts(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        val nm = NotificationManagerCompat.from(getApplication<Application>())
+        ids.forEach { nm.cancel(pendingNotificationId(it)) }
     }
 
     /** Deletes a whole split as one action and hands back every row so Undo can restore them all. */

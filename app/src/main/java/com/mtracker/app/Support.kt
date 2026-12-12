@@ -37,6 +37,8 @@ object Extras {
     /** Kept only so an old, already-posted notification still resolves to Ignore. */
     const val ACTION_WRONG = "com.mtracker.app.WRONG_CALL"
     const val ACTION_IGNORE = "com.mtracker.app.IGNORE"
+    /** Swiping a prompt away means it was not a payment: drop the stored row too. */
+    const val ACTION_DISMISS = "com.mtracker.app.DISMISS_PROMPT"
 }
 
 /** Opens a system settings screen safely; some OEM/stripped ROMs omit these activities. */

@@ -13,9 +13,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val nid = i.getIntExtra(Extras.NOTIF_ID, -1)
         val pid = i.getLongExtra(Extras.PENDING, 0L)
         val nm = NotificationManagerCompat.from(c)
-        // Ignore is safe even with App Lock: it only deletes a prompt, never a ledger row.
-        // ACTION_WRONG is the old name for the same action, kept for stale notifications.
-        if (i.action == Extras.ACTION_IGNORE || i.action == Extras.ACTION_WRONG) {
+        // Ignore and swipe-away are safe even with App Lock: they only delete a prompt,
+        // never a ledger row. ACTION_WRONG is the old name for Ignore, kept for stale notifications.
+        if (i.action == Extras.ACTION_IGNORE || i.action == Extras.ACTION_WRONG || i.action == Extras.ACTION_DISMISS) {
             nm.cancel(nid)
             if (pid != 0L) async(c) { it.dao().deletePending(pid) }
             return

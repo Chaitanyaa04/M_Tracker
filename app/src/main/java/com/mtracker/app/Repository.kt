@@ -17,6 +17,12 @@ import kotlin.math.floor
  */
 const val HISTORY_KEEP = 20_000
 
+/** A hand-entered expense this close to a payment prompt is treated as that payment. */
+private const val PROMPT_MATCH_WINDOW_MS = 30 * 60_000L
+
+/** A saved entry plus the prompt ids it closed, so callers can clear those notifications. */
+data class SaveOutcome(val id: Long, val closedPrompts: List<Long> = emptyList())
+
 class Repository(private val db: AppDatabase) {
     private val d = db.dao()
     val txns = d.transactions()
@@ -309,7 +315,7 @@ class Repository(private val db: AppDatabase) {
         if (amount <= 0) d.deleteBudget(name) else d.upsertBudget(Budget(name, amount))
     }
 
-    suspend fun saveWithRepeat(t: Txn, repeat: String, pendingId: Long): Long = db.withTransaction {
+    suspend fun saveWithRepeat(t: Txn, repeat: String, pendingId: Long): SaveOutcome = db.withTransaction {
         val savedId = save(t)
         if (t.id == 0L && repeat != "NEVER") d.insertRecurring(
             Recurring(
@@ -318,12 +324,35 @@ class Repository(private val db: AppDatabase) {
                 excludeFromBudget = t.excludeFromBudget, freq = repeat, nextDue = nextDate(t.date, repeat)
             )
         )
-        if (pendingId != 0L) d.deletePending(pendingId)
-        savedId
+        SaveOutcome(savedId, closePrompts(t.takeIf { it.id == 0L }, pendingId))
+    }
+
+    /**
+     * Closes payment prompts this entry answers. Only `pending` rows are deleted; the ledger,
+     * budgets, backups and schema are untouched. A new expense or income on the prompt's
+     * account within [PROMPT_MATCH_WINDOW_MS] is that payment, logged by hand.
+     */
+    private suspend fun closePrompts(t: Txn?, explicitId: Long): List<Long> {
+        val ids = LinkedHashSet<Long>()
+        if (explicitId != 0L) ids.add(explicitId)
+        if (t != null && (t.type == "EXPENSE" || t.type == "INCOME")) {
+            val from = System.currentTimeMillis() - PROMPT_MATCH_WINDOW_MS
+            d.pendingForAccountSince(t.accountId, from).forEach { ids.add(it.id) }
+        }
+        ids.forEach { d.deletePending(it) }
+        return ids.toList()
+    }
+
+    /** Prompts older than [olderThanMs] no longer describe anything the user remembers. */
+    suspend fun expirePrompts(olderThanMs: Long): List<Long> = db.withTransaction {
+        val cutoff = System.currentTimeMillis() - olderThanMs
+        val ids = d.pendingBefore(cutoff).map { it.id }
+        ids.forEach { d.deletePending(it) }
+        ids
     }
 
     /** One save for a custom split: drop rows that were removed, write the rest as a set. */
-    suspend fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long) = db.withTransaction {
+    suspend fun saveRows(rows: List<Txn>, removeIds: List<Long>, repeat: String, pendingId: Long): List<Long> = db.withTransaction {
         val keep = rows.map { it.id }.toSet()
         val replacementGroups = rows.mapNotNull { parseSplit(it.items)?.supersedes?.takeIf { it != 0L } }.toSet()
         removeIds.distinct().filter { it != 0L && it !in keep }.forEach { id ->
@@ -340,8 +369,7 @@ class Repository(private val db: AppDatabase) {
             }
         }
         if (rows.isEmpty()) {
-            if (pendingId != 0L) d.deletePending(pendingId)
-            return@withTransaction
+            return@withTransaction closePrompts(null, pendingId)
         }
         rows.forEach { save(it) }
         val first = rows.first()
@@ -353,7 +381,7 @@ class Repository(private val db: AppDatabase) {
                 nextDue = nextDate(first.date, repeat)
             )
         )
-        if (pendingId != 0L) d.deletePending(pendingId)
+        closePrompts(rows.firstOrNull()?.takeIf { it.id == 0L }, pendingId)
     }
 
     /** Creates every repeating transaction that has come due (catches up if the app wasn't opened). */

@@ -80,6 +80,8 @@ interface LedgerDao {
     @Query("DELETE FROM pending WHERE id = :id") suspend fun deletePending(id: Long)
     @Query("DELETE FROM pending WHERE accountId = :id") suspend fun deletePendingOfAccount(id: Long)
     @Query("SELECT * FROM pending WHERE id = :id") suspend fun pendingById(id: Long): Pending?
+    @Query("SELECT * FROM pending WHERE accountId = :id AND time >= :from") suspend fun pendingForAccountSince(id: Long, from: Long): List<Pending>
+    @Query("SELECT * FROM pending WHERE time < :cutoff") suspend fun pendingBefore(cutoff: Long): List<Pending>
     @Query("SELECT * FROM pending") suspend fun allPending(): List<Pending>
     @Query("SELECT COUNT(*) FROM pending") suspend fun pendingCount(): Int
     /** Drops cached notification-derived amount/merchant from older builds; never touches ledger rows. */

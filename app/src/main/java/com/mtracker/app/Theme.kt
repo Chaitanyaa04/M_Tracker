@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -613,8 +614,8 @@ fun ModeSwitch(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifie
 }
 
 /**
- * Home TODAY: one card instead of two banners. Safe today is the hero and Balance is
- * the supporting line. Without a cap (or with the daily card off) Balance takes over.
+ * Home TODAY: one card instead of two banners. Balance is the top line and Safe today is
+ * the supporting block. Without a cap (or with the daily card off) Balance takes over.
  */
 @Composable
 fun TodayHeroCard(
@@ -628,13 +629,13 @@ fun TodayHeroCard(
         modifier.fillMaxWidth().clip(shape).background(L.surface)
             .border(1.dp, L.border.copy(alpha = 0.8f), shape).padding(20.dp)
     ) {
-        if (showSafe) {
-            SafeTodayBlock(limit, adjusted, parens, onModeChange)
-            Spacer(Modifier.height(18.dp))
-            Hairline()
-            Spacer(Modifier.height(18.dp))
-        }
         BalanceBlock(net, moneyIn, moneyOut, parens, hero = !showSafe)
+        if (showSafe) {
+            Spacer(Modifier.height(16.dp))
+            Hairline()
+            Spacer(Modifier.height(16.dp))
+            SafeTodayBlock(limit, adjusted, onModeChange)
+        }
         if (showCapLink) {
             Spacer(Modifier.height(18.dp))
             Hairline()
@@ -650,7 +651,7 @@ fun TodayHeroCard(
 
 @Composable
 private fun SafeTodayBlock(
-    limit: TodayLimit, adjusted: Boolean, parens: Boolean, onModeChange: (Boolean) -> Unit
+    limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit
 ) {
     // At large font scales the words drop below the label instead of fighting for the row.
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -671,19 +672,17 @@ private fun SafeTodayBlock(
             }
         }
     }
-    Spacer(Modifier.height(14.dp))
+    Spacer(Modifier.height(12.dp))
     val over = limit.left < -0.004
     val days = limit.daysLeft
     val dayWord = if (days == 1) "day" else "days"
     val modeName = if (adjusted) "Actual" else "Plan"
-    val warn = L.warn
     val heroText = if (over) "−" + magnitudeAmount(-limit.left) else magnitudeAmount(limit.left)
     val settle = with(LocalDensity.current) { 4.dp.roundToPx() }
     val spoken = if (over) {
         "Over by ${inr(-limit.left)} today, $days $dayWord left"
     } else {
-        "Safe today, ${inr(limit.left)}, $modeName mode, $days $dayWord left, " +
-            "${inr(limit.leftForDays)} left for those days"
+        "Safe today, ${inr(limit.left)}, $modeName mode, ${inr(limit.leftForDays)} left for $days $dayWord"
     }
     Column(Modifier.fillMaxWidth().clearAndSetSemantics {
         contentDescription = spoken
@@ -696,24 +695,39 @@ private fun SafeTodayBlock(
                     .togetherWith(fadeOut(tween(140)))
             },
             label = "safeHero"
-        ) { text -> HeroAmount(text, L.text) }
-        Spacer(Modifier.height(6.dp))
+        ) { text -> HeroAmount(text, if (over) L.red else L.text, cap = 30f) }
+        Spacer(Modifier.height(5.dp))
         if (over) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Rounded.Warning, contentDescription = null,
+                    tint = L.red, modifier = Modifier.size(13.dp)
+                )
+                Spacer(Modifier.width(5.dp))
+                Text(
+                    buildAnnotatedString {
+                        withStyle(SpanStyle(color = L.red)) {
+                            append("Over by ${inr(-limit.left)} today")
+                        }
+                        append(" · ")
+                        append("$days $dayWord left")
+                    },
+                    color = L.muted, fontSize = 12.sp,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
+            }
+        } else {
             Text(
-                buildAnnotatedString {
-                    withStyle(SpanStyle(color = warn)) {
-                        append("Over by ${inr(-limit.left)} today")
-                    }
-                    append(" · ")
-                    append("$days $dayWord left")
-                },
-                color = L.muted, fontSize = 13.sp,
+                "${magnitudeAmount(limit.leftForDays)} · $days $dayWord left",
+                color = L.muted, fontSize = 12.sp,
                 style = TextStyle(fontFeatureSettings = "tnum")
             )
-        } else {
-            Text("$days $dayWord left", color = L.muted, fontSize = 13.sp,
-                style = TextStyle(fontFeatureSettings = "tnum"))
         }
+        Spacer(Modifier.height(10.dp))
+        ThinProgress(
+            limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 5.dp,
+            fill = if (over) L.red else L.accent, track = L.border.copy(alpha = 0.45f)
+        )
     }
 }
 
@@ -727,7 +741,7 @@ private fun BalanceBlock(
         Cap("Balance", color = L.text)
         Spacer(Modifier.height(6.dp))
         if (hero) HeroAmount(heroMoney(net, parens), L.text)
-        else Num(heroMoney(net, parens), size = 20.sp, color = L.text)
+        else Num(heroMoney(net, parens), size = 22.sp, color = L.text)
         Spacer(Modifier.height(6.dp))
         Text(
             "+${inr(moneyIn)} in  ·  −${inr(moneyOut)} out",
@@ -738,12 +752,12 @@ private fun BalanceBlock(
 }
 
 @Composable
-private fun HeroAmount(text: String, color: Color) {
+private fun HeroAmount(text: String, color: Color, cap: Float = 40f) {
     val fontScale = LocalDensity.current.fontScale
     val base = when {
-        text.length <= 11 -> 40f
-        text.length <= 14 -> 34f
-        else -> 28f
+        text.length <= 11 -> cap
+        text.length <= 14 -> cap * 0.85f
+        else -> cap * 0.7f
     }
     // 200% font scale still tops out around 56 sp on screen.
     val size = minOf(base, 56f / fontScale).sp
