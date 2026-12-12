@@ -302,7 +302,7 @@ fun QuickStrip(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             tiles.forEach { t ->
-                Chip(quickTileLabel(t), selected = false, onClick = { onPick(t) }, onLongClick = { onHold(t) })
+                Chip(quickTileLabel(t), selected = false, onLongClick = { onHold(t) }, onClick = { onPick(t) })
             }
         }
         PinnedMore(onManage, height = 34.dp)

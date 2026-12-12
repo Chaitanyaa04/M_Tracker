@@ -203,7 +203,7 @@ fun InfoTip(text: String, points: List<String> = emptyList(), modifier: Modifier
                 points.forEach { point ->
                     Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                         Text("•", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
-                        Text(point, color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                        Text(point, color = L.muted, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -314,7 +314,9 @@ fun MonoButton(
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Chip(t: String, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+fun Chip(
+    t: String, selected: Boolean, onLongClick: (() -> Unit)? = null, onClick: () -> Unit
+) {
     val shape = RoundedCornerShape(10.dp)
     val haptic = LocalHapticFeedback.current
     val allowHaptic = LocalHaptics.current
