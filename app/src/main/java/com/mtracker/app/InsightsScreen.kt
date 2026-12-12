@@ -86,29 +86,31 @@ private fun dayCount(from: Long, to: Long): Long =
     if (from <= 0L) 0L else ((to - from) / 86_400_000L).coerceAtLeast(0L)
 
 /**
- * Day heads read date first, then the weekday after a middle dot:
- * "20 Nov · Mon", "Today · Mon". Week heads carry dates only, no weekday.
+ * Day heads read date first, then the weekday after a middle dot, then Today / Yesterday
+ * only when true: "20 Nov · Wed · Today". Every row gets the same three parts so the column
+ * never drifts.
  */
 private val CASH_MONTH_FMT = DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH)
 private val WEEKDAY_FMT = DateTimeFormatter.ofPattern("EEE", Locale.ENGLISH)
+private val CASH_WEEK_DAY_MONTH_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
 
-private fun cashDayLabel(d: LocalDate): String = dayHeading(dayMillis(d))
+private fun cashDayLabel(d: LocalDate): String {
+    val base = "${CASH_WEEK_DAY_MONTH_FMT.format(d)} · ${WEEKDAY_FMT.format(d)}"
+    val today = LocalDate.now()
+    return when (d) {
+        today -> "$base · Today"
+        today.minusDays(1) -> "$base · Yesterday"
+        else -> base
+    }
+}
 
 /** Day head for any stored millisecond timestamp. */
 private fun cashDayFromMillis(ms: Long): String = dayHeading(ms)
 
-private val CASH_WEEK_DAY_FMT = DateTimeFormatter.ofPattern("d", Locale.ENGLISH)
-private val CASH_WEEK_DAY_MONTH_FMT = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
-private val CASH_WEEK_FULL_FMT = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
-
-/** "20 - 26 Nov · This week": dates only, inclusive end, no wasted year. */
+/** Always "20 Nov – 26 Nov", then the relative word when it is true. One column, no drift. */
 private fun cashWeekLabel(start: LocalDate, endExclusive: LocalDate, today: LocalDate): String {
     val last = endExclusive.minusDays(1)
-    val range = when {
-        start.year != last.year -> "${CASH_WEEK_FULL_FMT.format(start)} – ${CASH_WEEK_FULL_FMT.format(last)}"
-        start.month != last.month -> "${CASH_WEEK_DAY_MONTH_FMT.format(start)} – ${CASH_WEEK_DAY_MONTH_FMT.format(last)}"
-        else -> "${CASH_WEEK_DAY_FMT.format(start)} – ${CASH_WEEK_DAY_MONTH_FMT.format(last)}"
-    }
+    val range = "${CASH_WEEK_DAY_MONTH_FMT.format(start)} – ${CASH_WEEK_DAY_MONTH_FMT.format(last)}"
     val thisMonday = today.with(DayOfWeek.MONDAY)
     return when (start) {
         thisMonday -> "$range · This week"
@@ -255,10 +257,10 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     }
                 }
                 "cards" -> item {
-                    Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
-                        Cap("What stands out", color = L.text)
-                        Spacer(Modifier.height(12.dp))
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column {
+                        SectionBand("What stands out")
+                        Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             InsightCard(
                                 "Daily average", inrS(avg), "$active days counted", periodLabel,
                                 Modifier.weight(1f)
@@ -289,6 +291,7 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                                 topMer?.let { drill = DrillRequest(DrillKind.TRANSACTIONS, it.first, "Top merchant · $periodLabel", lo, hi, merchant = it.first) }
                             }
                         }
+                        }
                     }
                     Hairline()
                 }
@@ -297,12 +300,14 @@ fun InsightsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
                     item { Hairline() }
                 }
                 "balance" -> item {
-                    Cap("Balance trend", Modifier.padding(24.dp, 24.dp, 24.dp, 8.dp), color = L.text)
-                    Box(Modifier.padding(horizontal = 24.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).background(L.surface).padding(horizontal = 12.dp, vertical = 14.dp)) {
-                        if (series.size > 1) TrendChart(series) else Text("Not enough data for a trend yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+                    Column {
+                        SectionBand("Balance trend")
+                        Box(Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(16.dp)).background(L.surface).padding(horizontal = 12.dp, vertical = 14.dp)) {
+                            if (series.size > 1) TrendChart(series) else Text("Not enough data for a trend yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.align(Alignment.Center))
+                        }
+                        Spacer(Modifier.height(24.dp))
+                        Hairline()
                     }
-                    Spacer(Modifier.height(24.dp))
-                    Hairline()
                 }
                 "rhythm" -> item {
                     WeeklyRhythm(ex, weekOffset, onOffset = { weekOffset = it }, onDay = { day, label ->
@@ -540,29 +545,38 @@ private fun WeeklyRhythm(ex: List<Txn>, offset: Int, onOffset: (Int) -> Unit, on
     val days = (0..6).map { start.plusDays(it.toLong()) }
     val by = days.associateWith { d -> ex.filter { it.date == dayMillis(d) }.sumOf { it.myAmount } }
     val maxV = by.values.maxOrNull()?.takeIf { it > 0 } ?: 1.0; val total = by.values.sum()
-    Column(Modifier.padding(horizontal = 24.dp, vertical = 24.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().background(L.surface.copy(alpha = 0.55f))
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f).clickable { onHead(dayMillis(start), dayMillis(end.plusDays(1))) }) {
-                Cap("Weekly rhythm · tap for details", color = L.text)
-                Text(cashWeekLabel(start, end.plusDays(1), today), color = L.muted, fontSize = 12.sp)
+                Text(
+                    "Weekly rhythm", color = L.text, fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium, letterSpacing = 0.5.sp
+                )
+                Text(cashWeekLabel(start, end.plusDays(1), today), color = L.muted, fontSize = 11.sp)
             }
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Previous week", tint = L.muted, modifier = Modifier.size(20.dp).tactile { onOffset(offset - 1) })
             Spacer(Modifier.width(10.dp))
             Icon(Icons.AutoMirrored.Rounded.ArrowForward, "Next week", tint = if (offset < 0) L.muted else L.border, modifier = Modifier.size(20.dp).then(if (offset < 0) Modifier.tactile { onOffset(offset + 1) } else Modifier))
         }
-        Spacer(Modifier.height(12.dp))
-        Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
-            days.forEach { d ->
-                val v = by[d] ?: 0.0
-                Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), dayHeading(dayMillis(d))) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
-                    Box(Modifier.fillMaxWidth().height((72 * (v / maxV)).dp.coerceAtLeast(if (v > 0) 4.dp else 0.dp)).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(if (v > 0) L.accent else L.border.copy(alpha = 0.45f)))
+        Hairline()
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 16.dp)) {
+            Row(Modifier.fillMaxWidth().height(110.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                days.forEach { d ->
+                    val v = by[d] ?: 0.0
+                    Column(Modifier.weight(1f).fillMaxHeight().clickable { onDay(dayMillis(d), dayHeading(dayMillis(d))) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Bottom) {
+                        Box(Modifier.fillMaxWidth().height((72 * (v / maxV)).dp.coerceAtLeast(if (v > 0) 4.dp else 0.dp)).clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)).background(if (v > 0) L.accent else L.border.copy(alpha = 0.45f)))
+                    }
                 }
             }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { days.forEach { Text(WEEKDAY_FMT.format(it), Modifier.weight(1f), color = L.muted, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 1) } }
+            Spacer(Modifier.height(8.dp))
+            Text("${inrS(total)} this week · Monday to Sunday, tap a bar for that day", color = L.muted, fontSize = 12.sp)
         }
-        Spacer(Modifier.height(8.dp))
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) { days.forEach { Text(WEEKDAY_FMT.format(it), Modifier.weight(1f), color = L.muted, fontSize = 10.sp, textAlign = TextAlign.Center, maxLines = 1) } }
-        Spacer(Modifier.height(8.dp))
-        Text("${inrS(total)} this week · Monday to Sunday, tap a bar for that day", color = L.muted, fontSize = 12.sp)
     }
 }
 
@@ -619,9 +633,13 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
         }
     }
     Column {
-        Row(Modifier.fillMaxWidth().padding(24.dp, 24.dp, 24.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) { Cap("Cash flow", color = L.text); Text("Tap a row for details", color = L.muted, fontSize = 12.sp) }
-            SegmentedChoice(labels = listOf("Day", "Week", "Month"), selected = when (mode) { FLOW_WEEK -> 1; FLOW_MONTH -> 2; else -> 0 }, onSelect = { onMode(when (it) { 1 -> FLOW_WEEK; 2 -> FLOW_MONTH; else -> FLOW_DAY }) }, compact = true)
+        SectionBand("Cash flow", "Tap a row for details")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp)) {
+            UnderlineTabs(
+                labels = listOf("Day", "Week", "Month"),
+                selected = when (mode) { FLOW_WEEK -> 1; FLOW_MONTH -> 2; else -> 0 },
+                onSelect = { onMode(when (it) { 1 -> FLOW_WEEK; 2 -> FLOW_MONTH; else -> FLOW_DAY }) }
+            )
         }
         Hairline()
         rows.forEach { row ->
@@ -631,13 +649,14 @@ private fun CashFlow(txns: List<Txn>, mode: Int, onMode: (Int) -> Unit, onOpen: 
                 Modifier.fillMaxWidth().clickable { onOpen(row) }.padding(horizontal = 24.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // The date stays bright; the "· Today / · This week" part is deliberately faded.
-                val parts = row.label.split(" · ", limit = 2)
+                // The dates and weekday stay bright; only "· Today / · This week" is faded.
+                val cut = row.label.lastIndexOf(" · ")
                 Text(
                     buildAnnotatedString {
-                        append(parts[0])
-                        if (parts.size == 2) {
-                            withStyle(SpanStyle(color = L.muted)) { append(" · ${parts[1]}") }
+                        if (cut < 0) append(row.label)
+                        else {
+                            append(row.label.substring(0, cut))
+                            withStyle(SpanStyle(color = L.muted)) { append(row.label.substring(cut)) }
                         }
                     },
                     color = L.text, fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1
@@ -1072,7 +1091,7 @@ private fun PeriodLine(
 fun Ranked(title: String, rows: List<Pair<String, Double>>, heads: Boolean = false, onClick: ((String) -> Unit)? = null) {
     val top = rows.take(8); val maxV = top.maxOfOrNull { it.second }?.takeIf { it > 0 } ?: 1.0
     Column {
-        Cap(title, Modifier.padding(24.dp, 24.dp, 24.dp, 12.dp), color = L.text)
+        SectionBand(title)
         if (top.isEmpty()) Text("No data yet.", color = L.muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
         top.forEach { (name, v) ->
             Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.clickable { onClick(name) } else Modifier).padding(horizontal = 24.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {

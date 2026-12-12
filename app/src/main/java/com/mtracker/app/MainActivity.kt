@@ -430,6 +430,7 @@ private fun Shell(vm: MainViewModel, onConfirm: (String, () -> Unit) -> Unit) {
                             }
                         } else vm.quickDraft(t)
                     },
+                    onQuickHold = { t -> vm.quickDraft(t) },
                     onManageQuick = { quickConfig = true },
                     onPick = { name, k -> vm.pickHead(name, k) },
                     onCreate = { n, k, ic -> vm.addHead(n, k, ic, done = { vm.pickHead(n, k) }) },

@@ -292,13 +292,18 @@ fun quickTileLabel(t: Txn): String = quickTitle(t) + " · " + fmtAmt(t.amount)
  * The chips scroll; the "…" never does, so curation is always one tap away.
  */
 @Composable
-fun QuickStrip(tiles: List<Txn>, onPick: (Txn) -> Unit, onManage: () -> Unit) {
+fun QuickStrip(
+    tiles: List<Txn>, onPick: (Txn) -> Unit, onManage: () -> Unit,
+    onHold: (Txn) -> Unit = {}
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            tiles.forEach { t -> Chip(quickTileLabel(t), false) { onPick(t) } }
+            tiles.forEach { t ->
+                Chip(quickTileLabel(t), selected = false, onClick = { onPick(t) }, onLongClick = { onHold(t) })
+            }
         }
         PinnedMore(onManage, height = 38.dp)
     }
@@ -412,7 +417,7 @@ fun HeadsSheet(
     showKindSwitch: Boolean, label: String = "Choose a head", hint: String? = null,
     autoFocusSearch: Boolean = true,
     quickTiles: List<Txn> = emptyList(), showQuick: Boolean = false,
-    onQuickAdd: (Txn) -> Unit = {}, onManageQuick: () -> Unit = {},
+    onQuickAdd: (Txn) -> Unit = {}, onQuickHold: (Txn) -> Unit = {}, onManageQuick: () -> Unit = {},
     onPick: (String, String) -> Unit, onCreate: ((String, String, String) -> Unit)? = null,
     onTransfer: (() -> Unit)? = null, onDismiss: () -> Unit
 ) {
@@ -478,7 +483,16 @@ fun HeadsSheet(
                 Column {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Cap("Quick add", Modifier.weight(1f), color = L.text)
+                        InfoTip(
+                            "Everyday entries, one gesture away.",
+                            points = listOf(
+                                "Tap a chip to record it for today, exactly as saved.",
+                                "Hold a chip to open the form with the amount and head already filled.",
+                                "The … picks which entries live here. It never saves anything."
+                            )
+                        )
                         if (quickForKind.isNotEmpty()) {
+                            Spacer(Modifier.width(6.dp))
                             Text("${quickForKind.size} of $QUICK_TILE_LIMIT", color = L.muted, fontSize = 11.sp)
                         }
                     }
@@ -491,7 +505,7 @@ fun HeadsSheet(
                             )
                             PinnedMore(onManageQuick, height = 38.dp)
                         }
-                    } else QuickStrip(quickForKind, onQuickAdd, onManageQuick)
+                    } else QuickStrip(quickForKind, onQuickAdd, onManageQuick, onQuickHold)
                 }
             }
             if (searchOpen) CompactSearch(q, { q = it }, "Search heads", true, { searchOpen = it }, autoFocus = autoFocusSearch)

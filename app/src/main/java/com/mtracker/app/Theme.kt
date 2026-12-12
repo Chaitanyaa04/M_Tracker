@@ -2,6 +2,8 @@ package com.mtracker.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -180,7 +183,7 @@ fun Num(t: String, modifier: Modifier = Modifier, size: TextUnit = 15.sp, color:
 
 /** Small info button: keeps headings clean and reveals the detail only when asked. */
 @Composable
-fun InfoTip(text: String, modifier: Modifier = Modifier) {
+fun InfoTip(text: String, points: List<String> = emptyList(), modifier: Modifier = Modifier) {
     var open by remember { mutableStateOf(false) }
     Box(
         modifier.size(22.dp).clip(CircleShape).tactile { open = true },
@@ -194,7 +197,17 @@ fun InfoTip(text: String, modifier: Modifier = Modifier) {
     if (open) AlertDialog(
         onDismissRequest = { open = false }, containerColor = L.surface, shape = RoundedCornerShape(14.dp),
         title = { Cap("Info", color = L.text) },
-        text = { Text(text, color = L.muted, fontSize = 13.sp, lineHeight = 19.sp) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text(text, color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                points.forEach { point ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                        Text("•", color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                        Text(point, color = L.muted, fontSize = 13.sp, lineHeight = 19.sp)
+                    }
+                }
+            }
+        },
         confirmButton = { TextButton({ open = false }) { Text("OK") } }
     )
 }
@@ -240,11 +253,12 @@ fun DayHeaderRow(
     pad: androidx.compose.ui.unit.Dp = 24.dp, modifier: Modifier = Modifier
 ) {
     Row(
-        modifier.fillMaxWidth().background(L.bg).padding(horizontal = pad, vertical = 9.dp),
+        modifier.fillMaxWidth().background(L.surface.copy(alpha = 0.55f))
+            .padding(horizontal = pad, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            dayHeading(dateMs), color = L.muted, fontSize = 11.sp,
+            dayHeading(dateMs), color = L.text, fontSize = 11.sp,
             fontWeight = FontWeight.Medium, letterSpacing = 0.6.sp
         )
         Spacer(Modifier.weight(1f))
@@ -293,19 +307,40 @@ fun MonoButton(
     }
 }
 
+/**
+ * One chip shape everywhere: fixed 34 dp height, 10 dp corners, a soft accent tint when
+ * selected. An optional long-press is used by the quick strip; every other call site keeps
+ * the plain tap it had before.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Chip(t: String, selected: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(12.dp)
+fun Chip(t: String, selected: Boolean, onClick: () -> Unit, onLongClick: (() -> Unit)? = null) {
+    val shape = RoundedCornerShape(10.dp)
+    val haptic = LocalHapticFeedback.current
+    val allowHaptic = LocalHaptics.current
+    val gesture = if (onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = {
+                if (allowHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onLongClick()
+            }
+        )
+    } else Modifier.tactile(onClick)
     Box(
-        Modifier.tactile(onClick).clip(shape)
+        Modifier.height(34.dp).clip(shape)
             .then(
-                if (selected) Modifier.background(L.accent)
+                if (selected) Modifier
+                    .background(L.accent.copy(alpha = 0.14f))
+                    .border(1.dp, L.accent.copy(alpha = 0.35f), shape)
                 else Modifier.border(1.dp, L.border.copy(alpha = 0.8f), shape).background(L.surface)
             )
-            .padding(horizontal = 13.dp, vertical = 8.dp)
+            .then(gesture)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
     ) {
         Text(
-            t, color = if (selected) L.onAccent else L.text, fontSize = 12.sp,
+            t, color = if (selected) L.accent else L.text, fontSize = 12.sp,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal, maxLines = 1
         )
     }
@@ -394,7 +429,7 @@ fun SegmentedChoice(
         targetWidth, tween(240, easing = FastOutSlowInEasing), label = "segmentWidth"
     )
     Box(
-        modifier.clip(shape).background(L.bg)
+        modifier.clip(shape).height(36.dp).background(L.bg)
             .border(1.dp, L.border.copy(alpha = 0.85f), shape).padding(3.dp)
     ) {
         // Sits behind the labels and glides to the active segment.
@@ -407,7 +442,7 @@ fun SegmentedChoice(
                 )
             }
         }
-        Row(Modifier.then(if (fill) Modifier.fillMaxWidth() else Modifier)) {
+        Row(Modifier.fillMaxHeight().then(if (fill) Modifier.fillMaxWidth() else Modifier)) {
             labels.forEachIndexed { i, label ->
                 val active = i == selected
                 val tint by animateColorAsState(
@@ -415,11 +450,11 @@ fun SegmentedChoice(
                 )
                 Box(
                     Modifier.then(if (fill) Modifier.weight(1f) else Modifier)
+                        .fillMaxHeight()
                         .clip(inner)
                         .onSizeChanged { widths[i] = it.width }
                         .tactile { onSelect(i) }
-                        .padding(horizontal = if (compact) 9.dp else 12.dp,
-                            vertical = if (compact) 5.dp else 8.dp),
+                        .padding(horizontal = if (compact) 9.dp else 12.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -431,6 +466,94 @@ fun SegmentedChoice(
                 }
             }
         }
+    }
+}
+
+/**
+ * The underline switch used for view changes (Day / Week / Month, Plan / Actual): equal-width
+ * segments, one quiet underline, no filled pill.
+ */
+@Composable
+fun UnderlineTabs(
+    labels: List<String>, selected: Int, onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (labels.isEmpty()) return
+    val count = labels.size
+    val active = selected.coerceIn(0, count - 1)
+    val haptic = LocalHapticFeedback.current
+    val allowHaptic = LocalHaptics.current
+    val density = LocalDensity.current
+    var widthPx by remember { mutableIntStateOf(0) }
+    val segPx = widthPx / count.toFloat()
+    val xPx by animateFloatAsState(
+        active * segPx, tween(240, easing = FastOutSlowInEasing), label = "tabX"
+    )
+    Column(modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().height(36.dp).selectableGroup()) {
+            labels.forEachIndexed { i, label ->
+                val on = i == active
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(selected = on, role = Role.Tab) {
+                            if (!on) {
+                                if (allowHaptic) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelect(i)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        label, color = if (on) L.text else L.muted, fontSize = 12.sp,
+                        fontWeight = if (on) FontWeight.Medium else FontWeight.Normal, maxLines = 1
+                    )
+                }
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth().height(2.dp)
+                .onSizeChanged { widthPx = it.width }
+                .background(L.border.copy(alpha = 0.6f))
+        ) {
+            if (widthPx > 0) {
+                Box(
+                    Modifier.offset { IntOffset(xPx.toInt(), 0) }
+                        .width(with(density) { segPx.toDp() })
+                        .fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(L.text)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * A main section head: full-width, a faint surface tint and a hairline, so it separates
+ * without shouting. The trailing slot holds a view switch when the section has one.
+ */
+@Composable
+fun SectionBand(
+    label: String, detail: String? = null, modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Column(modifier.fillMaxWidth()) {
+        Row(
+            Modifier.fillMaxWidth().background(L.surface.copy(alpha = 0.55f))
+                .padding(horizontal = 24.dp, vertical = if (detail == null) 10.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    label, color = L.text, fontSize = 12.sp, fontWeight = FontWeight.Medium,
+                    letterSpacing = 0.5.sp
+                )
+                if (detail != null) Text(detail, color = L.muted, fontSize = 11.sp, maxLines = 1)
+            }
+            if (trailing != null) {
+                Spacer(Modifier.width(10.dp))
+                trailing()
+            }
+        }
+        Hairline()
     }
 }
 
@@ -449,41 +572,55 @@ fun ThinProgress(
 /** Plan gives the same cap each day; Actual re-spreads unspent budget over the days left. */
 @Composable
 fun DailyModeToggle(adjusted: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier) =
-    SegmentedChoice(
-        labels = listOf("Plan", "Actual"), selected = if (adjusted) 1 else 0,
-        onSelect = { onChange(it == 1) }, modifier = modifier
-    )
+    ModeSwitch(adjusted, onChange, modifier)
 
 /**
- * The one daily-allowance card used by both Safe today and Daily limit.
- * A single calm surface: today's number, one progress line, and the total still
- * available across the remaining days for the selected Plan / Actual mode.
+ * The daily-allowance card. Same shell as the monthly card: icon, title, one hero amount,
+ * one progress line. The hero is what is left across the remaining days; today's own share
+ * sits beside the bar so the card answers both questions without repeating itself.
  */
 @Composable
 fun AllowanceCard(
     label: String, limit: TodayLimit, adjusted: Boolean, onModeChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val over = limit.left < 0
-    val accent = if (over) L.red else L.accent
+    val daysOver = limit.leftForDays < -0.004
+    val overToday = limit.left < -0.004
+    val accent = if (daysOver) L.red else L.accent
     val shape = RoundedCornerShape(22.dp)
     Column(
         modifier.fillMaxWidth().clip(shape)
             .background(Brush.verticalGradient(listOf(L.surface, lerp(L.surface, L.bg, 0.38f))))
-            .border(1.dp, if (over) L.red.copy(alpha = 0.45f) else L.border.copy(alpha = 0.8f), shape)
+            .border(1.dp, if (daysOver) L.red.copy(alpha = 0.45f) else L.border.copy(alpha = 0.8f), shape)
             .padding(18.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(6.dp).clip(CircleShape).background(accent))
-            Spacer(Modifier.width(7.dp))
-            Cap(label, color = L.text)
-            Spacer(Modifier.width(2.dp))
-            InfoTip(
-                "What you can still spend today without breaking your caps. " +
-                    "Actual carries unspent days forward."
-            )
-            Spacer(Modifier.weight(1f))
-            DailyModeToggle(adjusted, onModeChange)
+            Box(
+                Modifier.size(34.dp).clip(RoundedCornerShape(11.dp)).background(accent.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (daysOver) Icons.Rounded.Warning else Icons.Rounded.Savings, null,
+                    tint = accent, modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, color = L.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Spacer(Modifier.width(2.dp))
+                    InfoTip(
+                        "What is left for the days still to come, using Plan or Actual. " +
+                            "Actual carries unspent days forward."
+                    )
+                }
+                Text(
+                    "${if (adjusted) "Actual" else "Plan"} ${inr(limit.allowance)} a day",
+                    color = L.muted, fontSize = 11.sp, maxLines = 1
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            ModeSwitch(adjusted, onModeChange)
         }
         Spacer(Modifier.height(14.dp))
         if (!limit.hasCap) {
@@ -492,39 +629,39 @@ fun AllowanceCard(
                 color = L.muted, fontSize = 12.sp
             )
         } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Row(verticalAlignment = Alignment.Bottom) {
                 Text(
-                    inr(limit.left), color = if (over) L.red else L.green,
+                    (if (daysOver) "-" else "") + inr(kotlin.math.abs(limit.leftForDays)),
+                    color = if (daysOver) L.red else L.text,
                     fontSize = 30.sp, fontWeight = FontWeight.Light, maxLines = 1
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    if (over) "over today" else "left today",
+                    if (daysOver) "over for the rest" else "left for the rest",
                     color = L.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp)
                 )
-                Spacer(Modifier.weight(1f))
-                Column(horizontalAlignment = Alignment.End) {
-                    val daysOver = limit.leftForDays < -0.004
-                    Text(
-                        "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
-                        color = L.muted, fontSize = 10.sp
-                    )
-                    Spacer(Modifier.height(1.dp))
-                    Text(
-                        (if (daysOver) "-" else "") + inr(limit.leftForDays),
-                        color = if (daysOver) L.red else L.text,
-                        fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1
-                    )
-                }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(4.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${limit.daysLeft} day${if (limit.daysLeft == 1) "" else "s"} left",
+                    color = L.muted, fontSize = 11.sp
+                )
+                Spacer(Modifier.weight(1f))
+                Text(
+                    if (overToday) "Over by ${inr(kotlin.math.abs(limit.left))} today"
+                    else "${inr(limit.left)} safe today",
+                    color = if (overToday) L.red else L.muted, fontSize = 11.sp
+                )
+            }
+            Spacer(Modifier.height(11.dp))
             ThinProgress(
                 limit.spentToday, limit.allowance.coerceAtLeast(0.0001), height = 6.dp,
-                fill = accent, track = L.border.copy(alpha = 0.45f)
+                fill = if (overToday) L.red else accent, track = L.border.copy(alpha = 0.45f)
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                "${inr(limit.spentToday)} of ${inr(limit.allowance)} used",
+                "${inr(limit.spentToday)} of ${inr(limit.allowance)} used today",
                 color = L.muted, fontSize = 11.sp
             )
         }

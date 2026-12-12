@@ -259,8 +259,8 @@ fun OverallBudgetCard(
 fun BudgetsScreen(vm: MainViewModel, modifier: Modifier = Modifier) {
     val view by vm.prefs.budgetView.collectAsState()
     Column(modifier.fillMaxSize()) {
-        Row(Modifier.padding(24.dp, 4.dp, 24.dp, 8.dp)) {
-            SegmentedChoice(
+        Column(Modifier.padding(horizontal = 24.dp, vertical = 6.dp)) {
+            UnderlineTabs(
                 labels = listOf("Day", "Month"),
                 selected = if (view == "DAY") 0 else 1,
                 onSelect = { vm.prefs.setBudgetView(if (it == 0) "DAY" else "MONTH") }
@@ -304,7 +304,6 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
     val monthlyCaps = budgets.filter { !it.name.startsWith(DAY_PREFIX) && it.name != OVERALL }
         .associate { it.name to it.amount }
     val trackedMonthlyCaps = monthlyCaps.filterKeys { !monthlyOnly.contains(it) }
-    val monthlyOnlyCaps = monthlyCaps.filterKeys(monthlyOnly::contains)
     val now = LocalDate.now()
     val daysInMonth = now.lengthOfMonth()
     val daysLeft = daysInMonth - now.dayOfMonth + 1
@@ -319,19 +318,9 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         beforeByHead = beforeByHead, todayByHead = byHead, monthByHead = byHeadMonth,
         daysInMonth = daysInMonth, dayOfMonth = now.dayOfMonth, adjusted = adjusted
     )
-    fun headDetail(key: String): String? {
-        val cap = monthlyCaps[key] ?: return null
-        val left = maxOf(0.0, cap - (byHeadMonth[key] ?: 0.0))
-        val even = BudgetMath.even(cap, daysInMonth)
-        val adjustedNow = BudgetMath.adjusted(cap, beforeByHead[key] ?: 0.0, daysLeft)
-        return if (adjusted) "Actual ${inr(adjustedNow)} · ${inr(left)} remaining"
-        else "Plan ${inr(even)} · ${inr(left)} remaining"
-    }
     val rows = (byHead.keys + caps.keys + monthlyCaps.keys).distinct()
         .filterNot(monthlyOnly::contains)
         .sortedWith(compareByDescending<String> { caps.containsKey(it) || monthlyCaps.containsKey(it) }.thenByDescending { byHead[it] ?: 0.0 })
-    val monthlyRows = (monthlyOnlyCaps.keys + byHeadMonth.keys.filter(monthlyOnly::contains)).distinct()
-        .sortedByDescending { byHeadMonth[it] ?: 0.0 }
 
     LazyColumn(modifier.fillMaxSize()) {
         stickyHeader(key = "summary") {
@@ -339,22 +328,7 @@ fun DayPlan(vm: MainViewModel, modifier: Modifier = Modifier) {
         }
         rows.forEach { h ->
             item(key = "d$h") {
-                BudgetRow(
-                    h, byHead[h] ?: 0.0, capFor(h), noteExtra = headDetail(h)
-                ) { drillHead = h }
-            }
-        }
-        if (monthlyRows.isNotEmpty()) {
-            item(key = "monthly-only-header") {
-                CapInfo(
-                    "Monthly only", "A few times a month, so there is no daily limit.",
-                    Modifier.padding(24.dp, 18.dp, 24.dp, 4.dp), color = L.text
-                )
-            }
-            monthlyRows.forEach { h ->
-                item(key = "m$h") {
-                    BudgetRow(h, byHeadMonth[h] ?: 0.0, monthlyCaps[h]) { drillHead = h }
-                }
+                BudgetRow(h, byHead[h] ?: 0.0, capFor(h)) { drillHead = h }
             }
         }
         item { Box(Modifier.padding(24.dp)) { MonoButton("+ Daily cap for a head", { picking = true }, filled = false) } }
